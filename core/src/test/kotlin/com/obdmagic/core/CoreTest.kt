@@ -1,0 +1,138 @@
+package com.obdmagic.core
+
+import com.obdmagic.core.actions.ActionScript
+import com.obdmagic.core.actions.DefaultActions
+import com.obdmagic.core.actions.Step
+import com.obdmagic.core.dpf.DpfAnalyzer
+import com.obdmagic.core.dpf.RegenState
+import com.obdmagic.core.elm.AdapterProfile
+import com.obdmagic.core.elm.Bus
+import com.obdmagic.core.elm.Elm327
+import com.obdmagic.core.elm.IsoTp
+import com.obdmagic.core.pid.DefaultPids
+import com.obdmagic.core.pid.Formula
+import com.obdmagic.core.pid.PidDecoder
+import com.obdmagic.core.pid.PidRole
+import com.obdmagic.core.session.AppConfig
+import com.obdmagic.core.uds.UdsClient
+import com.obdmagic.core.uds.UdsResult
+import com.obdmagic.core.util.Hex
+import com.obdmagic.core.util.toHex
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class CoreTest {
+    @Test fun isoTpSingleAndMultiFrame() {
+        val msgs = IsoTp.reassemble(listOf(
+            "7E8 06 41 00 BE 3F A8 13",
+            "728 10 0B 62 F1 88 4A 42 33",
+            "728 21 54 2D 31 34 43 30 32",
+        ))
+        assertEquals(2, msgs.size)
+        assertEquals(0x7E8, msgs[0].id)
+        assertEquals("41 00 BE 3F A8 13", msgs[0].data.toHex())
+        assertEquals(0x728, msgs[1].id)
+        assertEquals("62 F1 88 4A 42 33 54 2D 31 34 43", msgs[1].data.toHex())
+    }
+
+    @Test fun isoTpWithoutSpaces() {
+        val m = IsoTp.reassemble(listOf("7E803410D00"))
+        assertEquals("41 0D 00", m.single().data.toHex())
+    }
+
+    @Test fun formulas() {
+        val b = Hex.parse("1A F8 00 10")
+        assertEquals(1726.0, Formula.compile("(A*256+B)/4").evaluate(b), 0.001)
+        assertEquals(1.0, Formula.compile("bit(D,4)").evaluate(b), 0.0)
+        assertEquals(-2.0, Formula.compile("s16(0xFF, 0xFE)").evaluate(b), 0.0)
+        assertEquals(3452.0, Formula.compile("u16(A,B)>>1").evaluate(b), 0.0)
+        assertNotNull(Formula.validate("foo(A)"))
+        assertNotNull(Formula.validate("(A+"))
+        assertNull(Formula.validate("min(A,B,C)*2"))
+    }
+
+    @Test fun decodeAftertreatmentPid() {
+        val regen = DefaultPids.all.first { it.id == "regen_active" }
+        val trigger = DefaultPids.all.first { it.id == "regen_trigger" }
+        val temp = DefaultPids.all.first { it.id == "dpf_t_in" }
+        // 41 8B | A=support B=status(bit0 regen, bit1 active) C=trigger ...
+        val resp = Hex.parse("41 8B 1F 03 CC 01 2C 01 90")
+        assertEquals(1.0, PidDecoder.decode(regen, UdsResult.Positive(resp)).value!!, 0.0)
+        assertEquals(80.0, PidDecoder.decode(trigger, UdsResult.Positive(resp)).value!!, 0.01)
+        // 41 7C 0F 19 64 ... -> 0x1964 = 6500 -> 650 - 40 = 610 °C
+        val t = PidDecoder.decode(temp, UdsResult.Positive(Hex.parse("41 7C 0F 19 64 12 34 00 00 00 00")))
+        assertEquals(610.0, t.value!!, 0.01)
+        // short response -> error, no crash
+        assertNull(PidDecoder.decode(temp, UdsResult.Positive(Hex.parse("41 7C 0F"))).value)
+    }
+
+    @Test fun actionScriptParsing() {
+        val steps = ActionScript.parse("""
+            # comment
+            uds 10 03
+            uds 2E 12 34 00 expect 6E 12 34
+            uds 3E 00 optional
+            raw 01 02 03 x3 every 100
+            delay 250
+        """.trimIndent())
+        assertEquals(5, steps.size)
+        assertEquals(Step.Uds(3, "2E123400", "6E1234", false), steps[1])
+        assertTrue((steps[2] as Step.Uds).optional)
+        assertEquals(Step.Raw(5, "010203", 3, 100), steps[3])
+        assertEquals(Step.Delay(6, 250), steps[4])
+        // Templates must not validate until placeholders are replaced.
+        assertTrue(ActionScript.validate(DefaultActions.all.first { it.id == "isa_off" }.script)!!.contains("placeholder"))
+    }
+
+    @Test fun dpfAnalyzerFlagAndHeuristic() {
+        val a = DpfAnalyzer(450.0, heuristicSamples = 2)
+        assertEquals(RegenState.IDLE, a.update(mapOf(PidRole.REGEN_ACTIVE to 0.0), 0).state)
+        val s = a.update(mapOf(PidRole.REGEN_ACTIVE to 1.0, PidRole.DPF_TEMP_IN to 600.0), 1000)
+        assertEquals(RegenState.ACTIVE, s.state)
+        assertEquals(1000L, s.activeSince)
+        val done = a.update(mapOf(PidRole.REGEN_ACTIVE to 0.0), 61_000)
+        assertEquals(61_000L, done.history.single().endedAt)
+
+        val h = DpfAnalyzer(450.0, heuristicSamples = 2)
+        assertEquals(RegenState.IDLE, h.update(mapOf(PidRole.DPF_TEMP_IN to 600.0)).state)
+        assertEquals(RegenState.LIKELY_ACTIVE, h.update(mapOf(PidRole.DPF_TEMP_IN to 600.0)).state)
+    }
+
+    @Test fun udsOverFakeElmWithBusSwitch() = runBlocking {
+        val fake = FakeElm { header, cmd ->
+            when {
+                header == "720" && cmd == "22F188" -> "728 10 0B 62 F1 88 4A 42 33\r728 21 54 2D 31 34 43 30 32"
+                header == "720" && cmd == "2E123400" -> "728 03 7F 2E 33"
+                header == "7E0" && cmd == "0100" -> "7E8 06 41 00 BE 3F A8 13"
+                else -> "NO DATA"
+            }
+        }
+        val elm = Elm327(fake)
+        val profile = AdapterProfile.ELM327_AUTO_SWITCH
+        elm.initialise(profile)
+        val uds = UdsClient(elm) { profile }
+
+        val r = uds.request(Bus.MS_CAN, 0x720, 0x728, "22F188")
+        assertTrue(r is UdsResult.Positive)
+        assertTrue(fake.sent.contains("ATPB C1 04"))
+        assertTrue(fake.sent.contains("ATSPB"))
+        assertTrue(fake.sent.contains("ATCRA 728"))
+
+        val n = uds.request(Bus.MS_CAN, 0x720, 0x728, "2E123400")
+        assertEquals(0x33, (n as UdsResult.Negative).nrc)
+
+        val p = uds.request(Bus.HS_CAN, 0x7E0, 0x7E8, "0100")
+        assertTrue(p is UdsResult.Positive)
+        assertEquals("ATSP6", fake.sent.last { it.startsWith("ATSP") })
+
+        val none = uds.request(Bus.HS_CAN, 0x7E0, 0x7E8, "0199")
+        assertTrue(none is UdsResult.NoResponse)
+    }
+
+    @Test fun configJsonRoundTrip() {
+        val c = AppConfig(adapterAddress = "AA:BB:CC:DD:EE:FF")
+        val back = AppConfig.fromJson(c.toJson())
+        assertEquals(c, back)
+    }
+}

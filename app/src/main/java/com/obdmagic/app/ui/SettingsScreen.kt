@@ -1,0 +1,284 @@
+package com.obdmagic.app.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.companion.AssociationInfo
+import android.companion.AssociationRequest
+import android.companion.BluetoothDeviceFilter
+import android.companion.CompanionDeviceManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.obdmagic.app.ObdApp
+import com.obdmagic.core.elm.AdapterProfile
+import com.obdmagic.core.session.AppConfig
+import com.obdmagic.core.session.TransportKind
+
+private data class Dev(val name: String, val address: String)
+
+@SuppressLint("MissingPermission")
+private fun bondedDevices(ctx: Context): List<Dev> {
+    if (ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return emptyList()
+    val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter ?: return emptyList()
+    return adapter.bondedDevices.orEmpty().map { Dev(it.name ?: it.address, it.address) }.sortedBy { it.name }
+}
+
+@Composable
+fun SettingsScreen() {
+    val ctx = LocalContext.current
+    val store = ObdApp.instance.config
+    val cfg by store.flow.collectAsStateWithLifecycle()
+    var picker by remember { mutableStateOf<String?>(null) } // "adapter" | "trigger"
+    var showImport by remember { mutableStateOf(false) }
+
+    val cdm = remember { ctx.getSystemService(CompanionDeviceManager::class.java) }
+    val associateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
+
+    fun associate(dev: Dev) {
+        if (cdm == null) { Toast.makeText(ctx, "Companion device manager not available", Toast.LENGTH_LONG).show(); return }
+        val req = AssociationRequest.Builder()
+            .addDeviceFilter(BluetoothDeviceFilter.Builder().setAddress(dev.address).build())
+            .setSingleDevice(true)
+            .build()
+        cdm.associate(req, ctx.mainExecutor, object : CompanionDeviceManager.Callback() {
+            override fun onAssociationPending(intentSender: IntentSender) {
+                associateLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+
+            override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                try {
+                    @Suppress("DEPRECATION")
+                    cdm.startObservingDevicePresence(dev.address)
+                    store.update { it.copy(triggerAddress = dev.address, triggerName = dev.name, autoStartEnabled = true) }
+                    Toast.makeText(ctx, "Auto-start linked to ${dev.name}", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(ctx, "Presence observation failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            override fun onFailure(error: CharSequence?) {
+                Toast.makeText(ctx, "Association failed: $error", Toast.LENGTH_LONG).show()
+            }
+        })
+    }
+
+    fun disableAutoStart() {
+        cdm?.myAssociations?.forEach { a ->
+            try {
+                @Suppress("DEPRECATION")
+                a.deviceMacAddress?.toString()?.let { cdm.stopObservingDevicePresence(it) }
+                cdm.disassociate(a.id)
+            } catch (_: Exception) { }
+        }
+        store.update { it.copy(autoStartEnabled = false, triggerAddress = null, triggerName = null) }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SectionTitle("OBD adapter")
+        Text(cfg.adapterName?.let { "$it (${cfg.adapterAddress})" } ?: "None selected", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Spaced) {
+            TransportKind.entries.forEach { t ->
+                FilterChip(cfg.transport == t, { store.update { it.copy(transport = t) } },
+                    label = { Text(if (t == TransportKind.CLASSIC) "Bluetooth Classic" else "Bluetooth LE") })
+            }
+        }
+        Button(onClick = { picker = "adapter" }) { Text("Choose adapter") }
+
+        Dropdown("Adapter type", AdapterProfile.ALL, AdapterProfile.ALL.firstOrNull { it.name == cfg.adapterProfile.name } ?: cfg.adapterProfile,
+            { it.name }, { p -> store.update { it.copy(adapterProfile = p) } }, Modifier.padding(top = 8.dp))
+        CommandListField("HS-CAN select commands", cfg.adapterProfile.hsCanCommands) { l ->
+            store.update { it.copy(adapterProfile = it.adapterProfile.copy(hsCanCommands = l)) }
+        }
+        CommandListField("MS-CAN select commands", cfg.adapterProfile.msCanCommands) { l ->
+            store.update { it.copy(adapterProfile = it.adapterProfile.copy(msCanCommands = l)) }
+        }
+        CommandListField("Init commands", cfg.adapterProfile.initCommands) { l ->
+            store.update { it.copy(adapterProfile = it.adapterProfile.copy(initCommands = l)) }
+        }
+
+        SectionTitle("Automatic start")
+        Text(
+            "Link the truck's own Bluetooth (SYNC / head unit). It only connects to your phone when the ignition is on, " +
+                "so Android wakes OBD Magic in the background, the adapter is connected and startup actions run without opening the app.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (cfg.autoStartEnabled && cfg.triggerAddress != null) {
+            Text("Linked to: ${cfg.triggerName} (${cfg.triggerAddress})", fontWeight = FontWeight.SemiBold)
+            OutlinedButton(onClick = { disableAutoStart() }) { Text("Disable auto-start") }
+        } else {
+            Button(onClick = { picker = "trigger" }) { Text("Link vehicle Bluetooth…") }
+        }
+        NumberField("Stop after ignition off (min, 0 = never)", cfg.idleStopMinutes.toLong()) { v -> store.update { it.copy(idleStopMinutes = v.toInt()) } }
+
+        SectionTitle("Startup actions")
+        NumberField("Delay after ignition before actions (ms)", cfg.startupDelayMs) { v -> store.update { it.copy(startupDelayMs = v) } }
+        SwitchRow("Only run when vehicle is stationary", cfg.requireStationary) { v -> store.update { it.copy(requireStationary = v) } }
+
+        SectionTitle("DPF monitoring")
+        NumberField("Poll interval (ms)", cfg.pollIntervalMs) { v -> store.update { it.copy(pollIntervalMs = v.coerceAtLeast(200)) } }
+        NumberField("Regen temperature threshold (°C, heuristic)", cfg.regenTempThresholdC.toLong()) { v ->
+            store.update { it.copy(regenTempThresholdC = v.toDouble()) }
+        }
+        SwitchRow("Notify when regeneration starts / ends", cfg.notifyOnRegen) { v -> store.update { it.copy(notifyOnRegen = v) } }
+
+        SectionTitle("Backup")
+        Row(horizontalArrangement = Spaced) {
+            OutlinedButton(onClick = {
+                ctx.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("OBD Magic config", cfg.toJson()))
+                Toast.makeText(ctx, "Configuration copied to clipboard", Toast.LENGTH_SHORT).show()
+            }) { Text("Export (copy JSON)") }
+            OutlinedButton(onClick = { showImport = true }) { Text("Import") }
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+
+    picker?.let { which ->
+        DevicePicker(
+            title = if (which == "adapter") "Select OBD adapter" else "Select vehicle Bluetooth (SYNC)",
+            ble = which == "adapter" && cfg.transport == TransportKind.BLE,
+            onDismiss = { picker = null },
+        ) { dev ->
+            picker = null
+            if (which == "adapter") store.update { it.copy(adapterAddress = dev.address, adapterName = dev.name) }
+            else associate(dev)
+        }
+    }
+
+    if (showImport) {
+        var text by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            title = { Text("Import configuration") },
+            text = {
+                OutlinedTextField(text, { text = it }, label = { Text("Paste JSON") }, isError = err != null,
+                    supportingText = { err?.let { Text(it) } },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try { AppConfig.fromJson(text); store.import(text); showImport = false } catch (e: Exception) { err = e.message }
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { showImport = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun CommandListField(label: String, value: List<String>, onChange: (List<String>) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.joinToString("; ")) }
+    OutlinedTextField(
+        text, { text = it }, label = { Text(label) }, singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        supportingText = { Text("Separate with ;") },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        trailingIcon = {
+            TextButton(onClick = { onChange(text.split(';').map { it.trim().uppercase() }.filter { it.isNotEmpty() }) },
+                enabled = text != value.joinToString("; ")) { Text("Apply") }
+        },
+    )
+}
+
+@Composable
+private fun NumberField(label: String, value: Long, onChange: (Long) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    OutlinedTextField(
+        text, { v -> text = v.filter(Char::isDigit).take(7); text.toLongOrNull()?.let(onChange) },
+        label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked, onChange)
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun DevicePicker(title: String, ble: Boolean, onDismiss: () -> Unit, onPick: (Dev) -> Unit) {
+    val ctx = LocalContext.current
+    val devices = remember { mutableStateListOf<Dev>().apply { addAll(bondedDevices(ctx)) } }
+
+    if (ble) DisposableEffect(Unit) {
+        val scanner = ctx.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val d = Dev(result.device.name ?: result.scanRecord?.deviceName ?: result.device.address, result.device.address)
+                if (devices.none { it.address == d.address }) devices.add(0, d)
+            }
+        }
+        val canScan = ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+        if (canScan) scanner?.startScan(cb)
+        onDispose { if (canScan) try { scanner?.stopScan(cb) } catch (_: Exception) {} }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (devices.isEmpty()) Text(
+                    "No devices. Pair the device in Android Bluetooth settings first" +
+                        (if (ble) " or wait for the BLE scan." else ".") + " Also grant the Nearby devices permission.",
+                )
+                devices.forEach { d ->
+                    Column(Modifier.fillMaxWidth().clickable { onPick(d) }.padding(vertical = 10.dp)) {
+                        Text(d.name, fontWeight = FontWeight.SemiBold)
+                        Text(d.address, style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
