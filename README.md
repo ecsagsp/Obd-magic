@@ -120,6 +120,33 @@ every start, but the driver may switch them off for the trip. This app automates
 switch-off from your own phone on your own vehicle. Check your local rules, and remember that you
 are responsible for driving within the speed limit.
 
+## Module configuration (As-Built) – auto start-stop
+
+**Config tab.** Reads the FORScan As-Built fields related to auto start-stop and lets you change
+them, **only while the ignition is ON and the engine is OFF** (rpm = 0, speed = 0). The check
+repeats every 3 s, and again right before each write.
+
+| Module | Address | Mask | Field |
+|---|---|---|---|
+| APIM (SYNC) | 7D0-09-02 | `xxxx xxxx *x--` | Bit2 – Auto Stop Start disabled |
+| APIM (SYNC) | 7D0-01-02 | `xxxx *xxx xx--` | Bit1 – Start/Stop option |
+| IPC | 720-01-01 | `xxxx *xxx xx--` | Bit2 – Auto Stop Start |
+| DDM | 740-06-01 | `xxxx xxxx x*--` | nibble: 0 = disabled, 1 = enabled |
+| PDM | 741-06-01 | `xxxx xxxx x*--` | nibble: 0 = disabled, 1 = enabled |
+| PSCM | 730-03-01 | `xxxx xxxx **--` | **read-only** (steering module is never written) |
+
+How it works:
+* Block `NN` is UDS identifier `DE00 + NN-1` (7D0-09 → DE08). Line `LL` is bytes `(LL-1)*5 … +4`.
+  The last two FORScan characters are a display checksum and are not sent to the module.
+  "BitN" means the bit with value N inside the `*` hex digit.
+* The screen shows each line in FORScan format. **Compare it with FORScan before your first
+  change.** If they differ, the mapping doesn't fit your module, so don't write.
+* Write sequence: re-read and check the data hasn't changed → `10 03` → `2E DExx <block>`
+  → read back and verify → `10 01`. The original block is stored on the first change, and
+  *Restore original* writes it back.
+* Switch the ignition off and on after a change.
+* If a module answers `NRC 0x33`, it needs Ford security access. Use FORScan for that module.
+
 ## DPF data
 
 Default PIDs are the standard SAE J1979 diesel PIDs, which emission-certified diesels report:

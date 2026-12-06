@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
                     "Dashboard" to Icons.Default.Speed,
                     "Startup" to Icons.Default.PlayArrow,
                     "PIDs" to Icons.Default.List,
+                    "Config" to Icons.Default.Tune,
                     "Console" to Icons.Default.Build,
                     "Settings" to Icons.Default.Settings,
                 )
@@ -69,7 +71,8 @@ class MainActivity : ComponentActivity() {
                             0 -> DashboardScreen()
                             1 -> ActionsScreen()
                             2 -> PidsScreen()
-                            3 -> ConsoleScreen()
+                            3 -> ConfigScreen()
+                            4 -> ConsoleScreen()
                             else -> SettingsScreen()
                         }
                     }

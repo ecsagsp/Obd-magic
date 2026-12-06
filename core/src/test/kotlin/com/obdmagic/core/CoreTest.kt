@@ -136,3 +136,32 @@ class CoreTest {
         assertEquals(c, back)
     }
 }
+
+class AsBuiltTest {
+    private fun s(id: String) = com.obdmagic.core.asbuilt.DefaultAsBuilt.all.first { it.id == id }
+
+    @Test fun mapping() {
+        val apim = s("apim_ass_disabled")           // 7D0-09-02 xxxx xxxx *x-- Bit2
+        assertEquals(0xDE08, apim.did)
+        assertEquals(com.obdmagic.core.asbuilt.AsBuiltField(9, 0x20, 0x20), apim.field)
+        val opt = s("apim_ss_option")               // 7D0-01-02 xxxx *xxx xx-- Bit1
+        assertEquals(0xDE00, opt.did)
+        assertEquals(com.obdmagic.core.asbuilt.AsBuiltField(7, 0x10, 0x10), opt.field)
+        val ddm = s("ddm_ss")                       // 740-06-01 xxxx xxxx x*-- All
+        assertEquals(com.obdmagic.core.asbuilt.AsBuiltField(4, 0x0F, 0x01), ddm.field)
+        val pscm = s("pscm_ss")                     // **-- whole byte
+        assertEquals(0xFF, pscm.field.mask)
+    }
+
+    @Test fun applyAndFormat() {
+        val apim = s("apim_ass_disabled")
+        val data = Hex.parse("00 11 22 33 44 55 66 77 88 9F 10")
+        assertFalse(apim.field.isSet(data))         // byte 9 = 9F -> bit 0x20 clear
+        val set = apim.field.apply(data, true)
+        assertEquals("BF", "%02X".format(set[9]))
+        assertTrue(apim.field.isSet(set))
+        assertEquals("9F", "%02X".format(apim.field.apply(set, false)[9]))
+        assertEquals("7D0-09-02  5566 7788 BF--", com.obdmagic.core.asbuilt.AsBuiltFormat.line(apim, set))
+        assertEquals("1011", com.obdmagic.core.asbuilt.AsBuiltFormat.bits(set, apim.field))
+    }
+}

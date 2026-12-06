@@ -2,6 +2,8 @@ package com.obdmagic.core.session
 
 import com.obdmagic.core.actions.DefaultActions
 import com.obdmagic.core.actions.StartupAction
+import com.obdmagic.core.asbuilt.AsBuiltSetting
+import com.obdmagic.core.asbuilt.DefaultAsBuilt
 import com.obdmagic.core.elm.AdapterProfile
 import com.obdmagic.core.pid.DefaultPids
 import com.obdmagic.core.pid.PidDefinition
@@ -37,6 +39,9 @@ data class AppConfig(
 
     val actions: List<StartupAction> = DefaultActions.all,
     val pids: List<PidDefinition> = DefaultPids.all,
+    val asBuilt: List<AsBuiltSetting> = DefaultAsBuilt.all,
+    /** Original As-Built blocks captured before the first write: "TX:DID" -> hex. */
+    val asBuiltBackups: Map<String, String> = emptyMap(),
 ) {
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 

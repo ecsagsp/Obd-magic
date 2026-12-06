@@ -3,6 +3,8 @@ package com.obdmagic.core.session
 import com.obdmagic.core.actions.ActionResult
 import com.obdmagic.core.actions.ActionRunner
 import com.obdmagic.core.actions.StartupAction
+import com.obdmagic.core.asbuilt.AsBuiltSetting
+import com.obdmagic.core.util.toHex
 import com.obdmagic.core.dpf.DpfAnalyzer
 import com.obdmagic.core.dpf.DpfStatus
 import com.obdmagic.core.elm.Bus
@@ -30,6 +32,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+
+data class EngineCheck(val ok: Boolean, val reason: String, val rpm: Double? = null, val speed: Int? = null)
+
+class AsBuiltReading(val setting: AsBuiltSetting, val bus: Bus?, val data: ByteArray?, val error: String?)
 
 enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 
@@ -135,6 +141,95 @@ class VehicleSession(
                 onProgress(did)
             }
         } finally { setPaused(false) }
+    }
+
+    // ---------------------------------------------------------------- As-Built configuration
+
+    private val moduleBus = mutableMapOf<Int, Bus>()
+
+    /** Modules must be awake (ignition ON) but the engine must NOT be running and the truck must stand still. */
+    suspend fun engineOffCheck(): EngineCheck {
+        val u = uds ?: return EngineCheck(false, "Not connected")
+        val rpmR = u.request(Bus.HS_CAN, 0x7E0, 0x7E8, "010C", 1_500)
+        if (rpmR !is UdsResult.Positive || rpmR.data.size < 4)
+            return EngineCheck(false, "No answer from the engine ECU – switch the ignition ON (engine off)")
+        val rpm = (((rpmR.data[2].toInt() and 0xFF) shl 8) or (rpmR.data[3].toInt() and 0xFF)) / 4.0
+        if (rpm > 50) return EngineCheck(false, "Engine is running (${rpm.toInt()} rpm) – switch it off, ignition ON", rpm)
+        val spR = u.request(Bus.HS_CAN, 0x7E0, 0x7E8, "010D", 1_500)
+        val speed = (spR as? UdsResult.Positive)?.data?.getOrNull(2)?.toInt()?.and(0xFF)
+            ?: return EngineCheck(false, "Vehicle speed unknown", rpm)
+        if (speed > 0) return EngineCheck(false, "Vehicle is moving ($speed km/h)", rpm, speed)
+        return EngineCheck(true, "Engine off, vehicle stationary", rpm, speed)
+    }
+
+    private suspend fun readBlock(s: AsBuiltSetting, bus: Bus): UdsResult =
+        uds!!.request(bus, s.txId, s.rxId, "22%04X".format(s.did), 2_000)
+
+    /** Reads the DID holding [s]; tries the preferred bus first, then the other one. */
+    suspend fun readAsBuilt(s: AsBuiltSetting): AsBuiltReading {
+        if (uds == null) return AsBuiltReading(s, null, null, "Not connected")
+        setPaused(true)
+        try {
+            val order = listOfNotNull(moduleBus[s.txId], s.preferredBus) + Bus.entries
+            var last = "no response"
+            for (bus in order.distinct()) {
+                when (val r = readBlock(s, bus)) {
+                    is UdsResult.Positive -> {
+                        moduleBus[s.txId] = bus
+                        val data = r.data.copyOfRange(3, r.data.size)
+                        log("As-Built ${s.address} (DID %04X on %s): %s".format(s.did, bus.name, data.toHex()))
+                        return AsBuiltReading(s, bus, data, null)
+                    }
+                    is UdsResult.Negative -> { moduleBus[s.txId] = bus; return AsBuiltReading(s, bus, null, r.summary) }
+                    is UdsResult.NoResponse -> last = r.summary
+                }
+            }
+            return AsBuiltReading(s, null, null, "Module ${s.module} not found on HS-CAN or MS-CAN ($last)")
+        } finally {
+            elm?.selectBus(Bus.HS_CAN, config().adapterProfile)
+            setPaused(false)
+        }
+    }
+
+    /**
+     * Writes a complete As-Built block. Refuses unless the engine is off and the module still
+     * holds [expectedCurrent] (protects against stale screens). Verifies by reading back.
+     */
+    suspend fun writeAsBuilt(s: AsBuiltSetting, expectedCurrent: ByteArray, newData: ByteArray): Result<String> {
+        if (!s.writable) return Result.failure(IllegalStateException("${s.label} is read-only"))
+        val u = uds ?: return Result.failure(IllegalStateException("Not connected"))
+        setPaused(true)
+        try {
+            val check = engineOffCheck()
+            if (!check.ok) return Result.failure(IllegalStateException(check.reason))
+            val bus = moduleBus[s.txId] ?: return Result.failure(IllegalStateException("Read the module first"))
+
+            val now = readBlock(s, bus)
+            if (now !is UdsResult.Positive) return Result.failure(IllegalStateException("Re-read failed: ${now.summary}"))
+            val current = now.data.copyOfRange(3, now.data.size)
+            if (!current.contentEquals(expectedCurrent))
+                return Result.failure(IllegalStateException("Module data changed since it was read – read again"))
+            if (newData.size != current.size) return Result.failure(IllegalStateException("Block length mismatch"))
+
+            log("As-Built write ${s.address}: ${current.toHex()} → ${newData.toHex()}")
+            val session = u.request(bus, s.txId, s.rxId, "1003", 2_000)
+            if (session !is UdsResult.Positive) return Result.failure(IllegalStateException("Extended session refused: ${session.summary}"))
+            val w = u.request(bus, s.txId, s.rxId, "2E%04X".format(s.did) + newData.toHex(""), 5_000)
+            if (w !is UdsResult.Positive) {
+                val hint = if (w is UdsResult.Negative && w.nrc == 0x33)
+                    " – this module requires Ford security access, use FORScan for it" else ""
+                return Result.failure(IllegalStateException("Write refused: ${w.summary}$hint"))
+            }
+            val back = readBlock(s, bus)
+            if (back !is UdsResult.Positive || !back.data.copyOfRange(3, back.data.size).contentEquals(newData))
+                return Result.failure(IllegalStateException("Write acknowledged but read-back differs – check in FORScan"))
+            u.request(bus, s.txId, s.rxId, "1001", 1_000) // back to default session
+            log("As-Built write ${s.address} verified")
+            return Result.success("Written and verified. Switch the ignition off and on for the change to take effect.")
+        } finally {
+            elm?.selectBus(Bus.HS_CAN, config().adapterProfile)
+            setPaused(false)
+        }
     }
 
     private suspend fun loop() {
