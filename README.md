@@ -38,6 +38,10 @@ Target: Android 15 (API 35), min Android 13. Kotlin + Jetpack Compose.
      monitoring starts, all without opening the app. This uses Android's Companion Device API,
      which on Android 15 is the supported way for an app to start a background connection. Accept
      the system dialog.
+   * **Start when this device boots**: use this instead of the SYNC link when the app runs on a
+     box that powers up with the ignition, such as a **Carlinkit Tbox** plugged into the CarPlay USB
+     port. Note: the USB port only carries CarPlay data, so the Tbox still reaches the truck
+     through the Bluetooth OBD adapter.
 3. **Dashboard → Connect** to test.
 
 ## What happens at each ignition

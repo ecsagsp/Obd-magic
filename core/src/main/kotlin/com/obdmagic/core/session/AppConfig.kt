@@ -20,6 +20,8 @@ data class AppConfig(
 
     /** Bluetooth device whose connection starts the app in the background (usually the truck's SYNC). */
     val autoStartEnabled: Boolean = false,
+    /** Start when this device boots – for head units / CarPlay boxes that power up with the ignition. */
+    val startOnBoot: Boolean = false,
     val triggerAddress: String? = null,
     val triggerName: String? = null,
     /** Stop the background service after this long with the ignition off (0 = never). */

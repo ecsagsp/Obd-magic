@@ -140,6 +140,14 @@ fun SettingsScreen() {
         }
 
         SectionTitle("Automatic start")
+        SwitchRow("Start when this device boots (Tbox / head unit)", cfg.startOnBoot) { v -> store.update { it.copy(startOnBoot = v) } }
+        Text(
+            "Use this when the app runs on a box that powers up with the ignition, e.g. a Carlinkit Tbox on the " +
+                "CarPlay USB port. The app connects to the OBD adapter right after boot.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Phone setup: link the truck's SYNC Bluetooth instead", fontWeight = FontWeight.SemiBold)
         Text(
             "Link the truck's own Bluetooth (SYNC / head unit). It only connects to your phone when the ignition is on, " +
                 "so Android wakes OBD Magic in the background, the adapter is connected and startup actions run without opening the app.",
