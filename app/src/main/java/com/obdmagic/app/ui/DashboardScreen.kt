@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,32 +65,34 @@ fun DashboardScreen() {
     val cfg by app.config.flow.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Portrait car screens are often wide enough for more than two tiles per row.
+    val columns = when {
+        maxWidth >= 840.dp -> 4
+        maxWidth >= 560.dp -> 3
+        else -> 2
+    }
+    val enabled = cfg.pids.filter { it.enabled }
+    val load = enabled.firstOrNull { it.role == PidRole.REGEN_TRIGGER_PCT || it.role == PidRole.SOOT_LOAD_PCT }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        // Pinned header: always visible while the rest scrolls.
+        Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+            RegenBanner(st.dpf)
+            load?.let { p -> SootLoad(p, st.values[p.id]?.value) }
+        }
+
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Spacer(Modifier.height(8.dp))
         ConnectionCard(st, onConnect = { ObdService.start(ctx) }, onDisconnect = { ObdService.stop(ctx) },
             adapterName = cfg.adapterName)
 
-        Spacer(Modifier.height(12.dp))
-        RegenBanner(st.dpf)
-
-        val enabled = cfg.pids.filter { it.enabled }
-        val load = enabled.firstOrNull { it.role == PidRole.REGEN_TRIGGER_PCT || it.role == PidRole.SOOT_LOAD_PCT }
-        load?.let { p ->
-            val v = st.values[p.id]?.value
-            SectionTitle("Soot load")
-            Text(if (v != null) "${v.toInt()} %" else "—", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            LinearProgressIndicator(
-                progress = { ((v ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(10.dp),
-                color = when { v == null -> Palette.Muted; v >= 90 -> Palette.Regen; v >= 70 -> Palette.Likely; else -> Palette.Ok },
-            )
-            Text(p.name, style = MaterialTheme.typography.labelSmall, color = Palette.Muted)
-        }
 
         SectionTitle("Diesel particulate filter")
-        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE }, st, st.dpf.isRegenerating)
+        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE }, st, st.dpf.isRegenerating, columns)
 
         SectionTitle("Engine")
-        TileGrid(enabled.filter { it.category != PidCategory.DPF }, st, false)
+        TileGrid(enabled.filter { it.category != PidCategory.DPF }, st, false, columns)
 
         SectionTitle("Startup actions")
         if (st.actionResults.isEmpty()) {
@@ -124,6 +127,23 @@ fun DashboardScreen() {
         }
         Spacer(Modifier.height(24.dp))
     }
+    }
+    }
+}
+
+@Composable
+private fun SootLoad(p: PidDefinition, v: Double?) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+        Text("Soot load", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f))
+        Text(if (v != null) "${v.toInt()} %" else "—", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    }
+    LinearProgressIndicator(
+        progress = { ((v ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(10.dp),
+        color = when { v == null -> Palette.Muted; v >= 90 -> Palette.Regen; v >= 70 -> Palette.Likely; else -> Palette.Ok },
+    )
+    Text(p.name, style = MaterialTheme.typography.labelSmall, color = Palette.Muted)
 }
 
 @Composable
@@ -198,9 +218,9 @@ fun RegenBanner(dpf: DpfStatus) {
 }
 
 @Composable
-private fun TileGrid(pids: List<PidDefinition>, st: SessionState, regen: Boolean) {
+private fun TileGrid(pids: List<PidDefinition>, st: SessionState, regen: Boolean, columns: Int) {
     if (pids.isEmpty()) { Text("No PIDs enabled", color = Palette.Muted); return }
-    pids.chunked(2).forEach { row ->
+    pids.chunked(columns).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
             row.forEach { p ->
                 val v = st.values[p.id]
@@ -208,7 +228,7 @@ private fun TileGrid(pids: List<PidDefinition>, st: SessionState, regen: Boolean
                 ValueTile(p.name, v?.display ?: "—", p.unit, Modifier.weight(1f),
                     highlight = if (hot) Palette.Regen else null, error = v?.error != null)
             }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
