@@ -139,6 +139,11 @@ fun SettingsScreen() {
             store.update { it.copy(adapterProfile = it.adapterProfile.copy(initCommands = l)) }
         }
 
+        SectionTitle("Display")
+        val scales = listOf(1.0f, 1.15f, 1.3f, 1.5f, 1.75f)
+        Dropdown("Screen zoom (larger for car displays)", scales, cfg.uiScale, { "${(it * 100).toInt()} %" },
+            { v -> store.update { it.copy(uiScale = v) } })
+
         SectionTitle("Automatic start")
         SwitchRow("Start when this device boots (Tbox / head unit)", cfg.startOnBoot) { v -> store.update { it.copy(startOnBoot = v) } }
         Text(

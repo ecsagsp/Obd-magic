@@ -22,6 +22,8 @@ data class AppConfig(
     val autoStartEnabled: Boolean = false,
     /** Start when this device boots – for head units / CarPlay boxes that power up with the ignition. */
     val startOnBoot: Boolean = false,
+    /** Extra UI zoom for car screens viewed from further away (1.0 = Android default). */
+    val uiScale: Float = 1.0f,
     val triggerAddress: String? = null,
     val triggerName: String? = null,
     /** Stop the background service after this long with the ignition off (0 = never). */

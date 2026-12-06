@@ -19,11 +19,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.vector.ImageVector
 
 class MainActivity : ComponentActivity() {
@@ -40,6 +44,9 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.POST_NOTIFICATIONS,
         ))
         setContent {
+            val cfg by com.obdmagic.app.ObdApp.instance.config.flow.collectAsStateWithLifecycle()
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density * cfg.uiScale, base.fontScale)) {
             ObdTheme {
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 val tabs: List<Pair<String, ImageVector>> = listOf(
@@ -67,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }
