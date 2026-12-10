@@ -96,6 +96,7 @@ class BleTransport private constructor(
 
     companion object {
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private val VGATE_SERVICE: UUID = UUID.fromString("e7810a71-73ae-499d-8c15-faa9aef0c3f2")
         private val STANDARD_SERVICES = setOf("1800", "1801", "180a", "180f")
 
         private fun shortId(uuid: UUID) = uuid.toString().substring(4, 8).lowercase()
@@ -117,7 +118,15 @@ class BleTransport private constructor(
 
                 // Preferred well-known layouts first, then any vendor service.
                 val services = gatt.services.filter { shortId(it.uuid) !in STANDARD_SERVICES }
-                    .sortedBy { when (shortId(it.uuid)) { "fff0" -> 0; "ffe0" -> 1; "18f0" -> 2; else -> 3 } }
+                    .sortedBy {
+                        when {
+                            it.uuid == VGATE_SERVICE -> -1 // vLinker / Vgate
+                            shortId(it.uuid) == "fff0" -> 0
+                            shortId(it.uuid) == "ffe0" -> 1
+                            shortId(it.uuid) == "18f0" -> 2
+                            else -> 3
+                        }
+                    }
                 var notify: BluetoothGattCharacteristic? = null
                 var write: BluetoothGattCharacteristic? = null
                 for (s in services) {

@@ -73,6 +73,7 @@ fun SettingsScreen() {
     val cfg by store.flow.collectAsStateWithLifecycle()
     var picker by remember { mutableStateOf<String?>(null) } // "adapter" | "trigger"
     var showImport by remember { mutableStateOf(false) }
+    var showDetect by remember { mutableStateOf(false) }
 
     val cdm = remember { ctx.getSystemService(CompanionDeviceManager::class.java) }
     val associateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { }
@@ -122,13 +123,19 @@ fun SettingsScreen() {
         Row(horizontalArrangement = Spaced) {
             TransportKind.entries.forEach { t ->
                 FilterChip(cfg.transport == t, { store.update { it.copy(transport = t) } },
-                    label = { Text(if (t == TransportKind.CLASSIC) "Bluetooth Classic" else "Bluetooth LE") })
+                    label = { Text(when (t) { TransportKind.AUTO -> "Auto"; TransportKind.CLASSIC -> "Classic"; TransportKind.BLE -> "BLE" }) })
             }
         }
         Button(onClick = { picker = "adapter" }) { Text("Choose adapter") }
 
         Dropdown("Adapter type", AdapterProfile.ALL, AdapterProfile.ALL.firstOrNull { it.name == cfg.adapterProfile.name } ?: cfg.adapterProfile,
             { it.name }, { p -> store.update { it.copy(adapterProfile = p) } }, Modifier.padding(top = 8.dp))
+        val st by ObdApp.instance.session.state.collectAsStateWithLifecycle()
+        OutlinedButton(
+            onClick = { showDetect = true },
+            enabled = st.connection == com.obdmagic.core.session.ConnectionStatus.CONNECTED,
+            modifier = Modifier.padding(top = 8.dp),
+        ) { Text("Detect MS-CAN switching (ignition ON)") }
         CommandListField("HS-CAN select commands", cfg.adapterProfile.hsCanCommands) { l ->
             store.update { it.copy(adapterProfile = it.adapterProfile.copy(hsCanCommands = l)) }
         }
@@ -192,7 +199,7 @@ fun SettingsScreen() {
     picker?.let { which ->
         DevicePicker(
             title = if (which == "adapter") "Select OBD adapter" else "Select vehicle Bluetooth (SYNC)",
-            ble = which == "adapter" && cfg.transport == TransportKind.BLE,
+            ble = which == "adapter" && cfg.transport != TransportKind.CLASSIC,
             onDismiss = { picker = null },
         ) { dev ->
             picker = null
@@ -200,6 +207,8 @@ fun SettingsScreen() {
             else associate(dev)
         }
     }
+
+    if (showDetect) MsCanDetectDialog(onDismiss = { showDetect = false })
 
     if (showImport) {
         var text by remember { mutableStateOf("") }
@@ -293,5 +302,35 @@ private fun DevicePicker(title: String, ble: Boolean, onDismiss: () -> Unit, onP
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun MsCanDetectDialog(onDismiss: () -> Unit) {
+    val app = ObdApp.instance
+    val lines = remember { mutableStateListOf<String>() }
+    var result by remember { mutableStateOf<List<String>?>(null) }
+    var running by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        result = app.session.detectMsCan { lines.add(it) }
+        running = false
+    }
+    AlertDialog(
+        onDismissRequest = { if (!running) onDismiss() },
+        title = { Text("MS-CAN detection") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                lines.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                if (running) Text("Working…", color = Palette.Muted)
+            }
+        },
+        confirmButton = {
+            val r = result
+            if (!running && r != null) TextButton(onClick = {
+                app.config.update { it.copy(adapterProfile = it.adapterProfile.copy(msCanCommands = r)) }
+                onDismiss()
+            }) { Text("Use these commands") }
+        },
+        dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text("Close") } },
     )
 }

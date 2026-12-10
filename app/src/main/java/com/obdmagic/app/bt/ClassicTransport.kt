@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.getOrElse
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,15 +71,26 @@ class ClassicTransport private constructor(private val socket: BluetoothSocket) 
             val device = adapter.getRemoteDevice(address)
             adapter.cancelDiscovery()
             var lastError: Exception? = null
-            for (attempt in 0 until 2) {
-                val socket = if (attempt == 0) device.createRfcommSocketToServiceRecord(SPP_UUID)
-                else device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+            for (attempt in 0 until 3) {
+                val socket = try {
+                    when (attempt) {
+                        0 -> device.createRfcommSocketToServiceRecord(SPP_UUID)
+                        1 -> device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+                        // Last resort used by many OBD apps: RFCOMM channel 1 without SDP lookup.
+                        else -> device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                            .invoke(device, 1) as BluetoothSocket
+                    }
+                } catch (e: Exception) {
+                    lastError = e; continue
+                }
                 try {
                     socket.connect()
+                    delay(300) // some adapters (incl. vLinker) drop the first bytes right after connect
                     return@withContext ClassicTransport(socket)
                 } catch (e: IOException) {
                     lastError = e
                     try { socket.close() } catch (_: IOException) {}
+                    delay(500)
                 }
             }
             throw ObdException("Could not connect to $address: ${lastError?.message}", lastError)

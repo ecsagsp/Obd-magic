@@ -11,14 +11,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-enum class TransportKind { CLASSIC, BLE }
+enum class TransportKind { AUTO, CLASSIC, BLE }
 
 @Serializable
 data class AppConfig(
     val adapterAddress: String? = null,
     val adapterName: String? = null,
-    val transport: TransportKind = TransportKind.CLASSIC,
-    val adapterProfile: AdapterProfile = AdapterProfile.ELM327_AUTO_SWITCH,
+    val transport: TransportKind = TransportKind.AUTO,
+    val adapterProfile: AdapterProfile = AdapterProfile.VLINKER_FS,
 
     /** Bluetooth device whose connection starts the app in the background (usually the truck's SYNC). */
     val autoStartEnabled: Boolean = false,

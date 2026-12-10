@@ -19,6 +19,7 @@ import com.obdmagic.core.uds.UdsResult
 import com.obdmagic.core.util.Hex
 import com.obdmagic.core.util.toHex
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -163,5 +164,31 @@ class AsBuiltTest {
         assertEquals("9F", "%02X".format(apim.field.apply(set, false)[9]))
         assertEquals("7D0-09-02  5566 7788 BF--", com.obdmagic.core.asbuilt.AsBuiltFormat.line(apim, set))
         assertEquals("1011", com.obdmagic.core.asbuilt.AsBuiltFormat.bits(set, apim.field))
+    }
+}
+
+class MsCanDetectTest {
+    /** Fake auto-switch adapter: BCM 726 answers only after the 125 kbps protocol is selected. */
+    @Test fun detectsSwitchCommands() = runBlocking {
+        var ms = false
+        val fake = FakeElm { header, cmd ->
+            when {
+                cmd == "ATSPB" -> { ms = true; "OK\r\r>" }
+                cmd == "ATSP6" -> { ms = false; "OK\r\r>" }
+                header == "720" && cmd == "22F188" -> "728 06 62 F1 88 41 42 43"   // IPC on HS and MS
+                header == "726" && cmd == "22F188" && ms -> "72E 03 7F 22 31"     // BCM only on MS
+                else -> "NO DATA"
+            }
+        }
+        val session = com.obdmagic.core.session.VehicleSession(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default), { fake },
+            { com.obdmagic.core.session.AppConfig() })
+        session.start()
+        withTimeoutOrNull(5_000) { while (session.state.value.connection != com.obdmagic.core.session.ConnectionStatus.CONNECTED) kotlinx.coroutines.delay(20) }
+        val log = mutableListOf<String>()
+        val cmds = session.detectMsCan { log += it }
+        session.stop()
+        assertEquals(listOf("ATPB C1 04", "ATSPB"), cmds)
+        assertTrue(log.joinToString("\n"), log.any { it.contains("BCM 726") && it.startsWith("✔") })
     }
 }

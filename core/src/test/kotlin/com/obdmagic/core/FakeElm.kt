@@ -25,7 +25,7 @@ class FakeElm(private val respond: (header: String?, cmd: String) -> String) : O
             val resp = when {
                 up == "ATZ" -> "\r\rELM327 v1.5\r\r>"
                 up == "STI" -> "?\r\r>"
-                up.startsWith("AT") || up.startsWith("ST") -> "OK\r\r>"
+                up.startsWith("AT") || up.startsWith("ST") -> respond(header, up).let { if (it == "NO DATA") "OK\r\r>" else it }
                 else -> respond(header, up) + "\r\r>"
             }
             out.send(resp.toByteArray())

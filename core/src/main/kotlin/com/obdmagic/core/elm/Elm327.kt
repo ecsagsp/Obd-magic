@@ -95,9 +95,19 @@ class Elm327(
         currentBus = null; currentHeader = null; currentFilter = null
     }
 
-    suspend fun expectOk(cmd: String) {
+    /** Returns false (and logs) if the adapter answered "?" (unknown command). */
+    suspend fun expectOk(cmd: String): Boolean {
         val r = command(cmd)
-        if (r.any { it == "?" }) log("Adapter rejected '$cmd'")
+        if (r.any { it == "?" }) { log("Adapter rejected '$cmd'"); return false }
+        return true
+    }
+
+    /** Runs a raw command list (used by MS-CAN detection). Forgets cached bus state. */
+    suspend fun runCommands(cmds: List<String>): Boolean {
+        invalidateState()
+        var ok = true
+        for (c in cmds) ok = expectOk(c) && ok
+        return ok
     }
 
     /** Switches between HS-CAN and MS-CAN using the profile's commands. */

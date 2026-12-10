@@ -32,6 +32,25 @@ data class AdapterProfile(
             "ATAT1",  // adaptive timing
         )
 
+        /**
+         * Vgate vLinker FS (Bluetooth / USB). Automatic HS/MS-CAN switching for FORScan; understands
+         * ELM327 and STN command sets. MS-CAN is selected by choosing the 125 kbps user protocol;
+         * use "Detect MS-CAN switching" in Settings to confirm (or auto-pick) the right commands.
+         */
+        val VLINKER_FS = AdapterProfile(
+            name = "Vgate vLinker FS · automatic HS/MS-CAN",
+            initCommands = COMMON_INIT,
+            hsCanCommands = listOf("ATSP6"),
+            msCanCommands = listOf("ATPB C1 04", "ATSPB"),
+        )
+
+        /** Command sets tried by the MS-CAN detection, in order. */
+        val MS_CAN_CANDIDATES = listOf(
+            listOf("ATPB C1 04", "ATSPB"),  // ELM327 user protocol B, 125 kbps
+            listOf("STP 53"),               // STN: ISO 15765 11-bit, 125 kbps, MS-CAN pins
+            listOf("ATPB E1 04", "ATSPB"),  // same, also accepting 29-bit frames
+        )
+
         /** ELM327 v1.5+/v2.x clone with relay that switches HS/MS-CAN automatically. */
         val ELM327_AUTO_SWITCH = AdapterProfile(
             name = "ELM327 · automatic HS/MS-CAN switch",
@@ -57,6 +76,6 @@ data class AdapterProfile(
             msCanCommands = listOf("ATSP6"),
         )
 
-        val ALL = listOf(ELM327_AUTO_SWITCH, OBDLINK_STN, ELM327_HS_ONLY)
+        val ALL = listOf(VLINKER_FS, ELM327_AUTO_SWITCH, OBDLINK_STN, ELM327_HS_ONLY)
     }
 }

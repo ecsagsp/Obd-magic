@@ -31,6 +31,17 @@ class ObdApp : Application() {
                 when (cfg.transport) {
                     TransportKind.CLASSIC -> ClassicTransport.connect(this, address)
                     TransportKind.BLE -> BleTransport.connect(this, address)
+                    // Dual-mode adapters such as the vLinker FS: Classic SPP first, BLE as fallback.
+                    TransportKind.AUTO -> try {
+                        ClassicTransport.connect(this, address)
+                    } catch (classic: ObdException) {
+                        session.log("Classic Bluetooth failed (${classic.message}), trying BLE…")
+                        try {
+                            BleTransport.connect(this, address)
+                        } catch (ble: ObdException) {
+                            throw ObdException("Classic: ${classic.message} / BLE: ${ble.message}")
+                        }
+                    }
                 }
             },
             config = { config.current },

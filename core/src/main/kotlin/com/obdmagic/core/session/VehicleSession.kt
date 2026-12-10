@@ -143,6 +143,62 @@ class VehicleSession(
         } finally { setPaused(false) }
     }
 
+    // ---------------------------------------------------------------- MS-CAN detection
+
+    /**
+     * Finds which command set switches this adapter to MS-CAN. A module only counts if it is
+     * silent on HS-CAN but answers after the switch – an auto-switch adapter that did NOT switch
+     * would otherwise give false positives. Needs ignition ON. Returns the working commands or null.
+     */
+    suspend fun detectMsCan(report: (String) -> Unit): List<String>? {
+        val e = elm ?: run { report("Not connected"); return null }
+        val u = uds ?: return null
+        val cfg = config()
+        val modules = listOf(0x726 to "BCM", 0x720 to "IPC", 0x7D0 to "APIM", 0x740 to "DDM", 0x741 to "PDM",
+            0x727 to "ACM", 0x775 to "FCIM", 0x765 to "OCS")
+        setPaused(true)
+        try {
+            suspend fun answers(bus: Bus, tx: Int): Boolean {
+                val r = u.request(bus, tx, tx + 8, "22F188", 800)
+                return r is UdsResult.Positive || r is UdsResult.Negative
+            }
+            report("Adapter: ${e.version}")
+            report("Scanning HS-CAN…")
+            e.runCommands(cfg.adapterProfile.hsCanCommands)
+            val onHs = modules.filter { (tx, _) ->
+                // force header/filter for HS without re-running bus commands
+                answers(Bus.HS_CAN, tx)
+            }.map { it.first }.toSet()
+            report("HS-CAN modules: " + modules.filter { it.first in onHs }.joinToString { "${it.second} ${it.first.hex3()}" }.ifEmpty { "none" })
+            val candidates = modules.filter { it.first !in onHs }
+            if (candidates.isEmpty()) {
+                report("All probed modules are on HS-CAN – this truck may have no MS-CAN modules (typical for 2022+ Ranger). Nothing to switch.")
+                return null
+            }
+            for (cmds in listOf(cfg.adapterProfile.msCanCommands) + com.obdmagic.core.elm.AdapterProfile.MS_CAN_CANDIDATES) {
+                report("Trying MS-CAN: ${cmds.joinToString(" ; ")}")
+                if (!e.runCommands(cmds)) { report("  adapter rejected these commands"); continue }
+                // runCommands invalidated the bus; mark as MS without re-running
+                val profile = cfg.adapterProfile.copy(msCanCommands = cmds)
+                val hits = candidates.filter { (tx, _) ->
+                    val r = UdsClient(e) { profile }.request(Bus.MS_CAN, tx, tx + 8, "22F188", 800)
+                    r is UdsResult.Positive || r is UdsResult.Negative
+                }
+                if (hits.isNotEmpty()) {
+                    report("✔ MS-CAN works: " + hits.joinToString { "${it.second} ${it.first.hex3()}" })
+                    return cmds
+                }
+                report("  no MS-CAN module answered")
+            }
+            report("✖ No command set reached MS-CAN modules.")
+            return null
+        } finally {
+            e.invalidateState()
+            e.selectBus(Bus.HS_CAN, config().adapterProfile)
+            setPaused(false)
+        }
+    }
+
     // ---------------------------------------------------------------- As-Built configuration
 
     private val moduleBus = mutableMapOf<Int, Bus>()

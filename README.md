@@ -24,9 +24,14 @@ Target: Android 15 (API 35), min Android 13. Kotlin + Jetpack Compose.
 
 1. Pair the OBD adapter in Android Bluetooth settings (PIN is usually `1234` or `0000`).
 2. **Settings tab**
-   * Choose *Bluetooth Classic* (most ELM327, OBDLink MX+) or *Bluetooth LE* (vLinker MC+/BM+ BLE,
-     OBDLink CX), then **Choose adapter**.
+   * Connection: **Auto** (default) tries Bluetooth Classic first, then BLE, which suits dual-mode
+     adapters like the **vLinker FS**. *Classic* or *BLE* force one. Then **Choose adapter**.
    * **Adapter type**:
+     * *Vgate vLinker FS* (default): automatic HS/MS-CAN switching. Pair "vLinker FS" in Android
+       first (PIN 1234 if asked). With the ignition on, tap **Detect MS-CAN switching**: the app
+       probes known Ford modules on HS-CAN, then tries each MS-CAN command set and keeps the one that
+       reaches a module that was silent on HS-CAN. If every module is on HS-CAN (typical for the
+       2022+ Ranger), no switching is needed.
      * *ELM327 · automatic HS/MS-CAN switch*: for FORScan-style modified adapters. MS-CAN is
        selected with `ATPB C1 04` + `ATSP B` (125 kbps on pins 3/11). The adapter's relay switches
        automatically.
