@@ -75,18 +75,23 @@ fun DashboardScreen() {
     // Hide values the truck does not provide (unsupported PID / sensor not fitted).
     val enabled = cfg.pids.filter { it.enabled && st.values[it.id]?.unsupported != true }
     val load = enabled.firstOrNull { it.role == PidRole.REGEN_TRIGGER_PCT || it.role == PidRole.SOOT_LOAD_PCT }
+    fun v(id: String) = st.values[id]?.takeIf { !it.unsupported }?.value
+    val sensors = buildList {
+        fun sensor(label: String, x: Float, vararg ids: String) {
+            val id = ids.firstOrNull { v(it) != null } ?: return
+            add(ExhaustSensor(label, v(id), x, id))
+        }
+        sensor("S1 · turbo", 0.06f, "egt1")
+        sensor("DPF in", 0.325f, "dpf_t_in", "egt2")
+        sensor("DPF out", 0.855f, "dpf_t_out", "egt3")
+        sensor("S4", 0.95f, "egt4")
+    }
+    val onDiagram = PRESSURES_ON_DIAGRAM + sensors.map { it.pidId }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         // Pinned header: always visible while the rest scrolls.
         Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
             RegenBanner(st.dpf)
-            fun v(id: String) = st.values[id]?.takeIf { !it.unsupported }?.value
-            val sensors = buildList {
-                v("egt1")?.let { add(ExhaustSensor("S1 · turbo", it, 0.06f)) }
-                (v("dpf_t_in") ?: v("egt2"))?.let { add(ExhaustSensor("DPF in", it, 0.325f)) }
-                (v("dpf_t_out") ?: v("egt3"))?.let { add(ExhaustSensor("DPF out", it, 0.855f)) }
-                v("egt4")?.let { add(ExhaustSensor("S4", it, 0.95f)) }
-            }
             DpfDiagram(
                 sootPct = load?.let { v(it.id) },
                 sensors = sensors,
@@ -106,7 +111,7 @@ fun DashboardScreen() {
 
 
         SectionTitle("Diesel particulate filter")
-        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE && it.id !in ON_DIAGRAM }, st, st.dpf.isRegenerating, columns)
+        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE && it.id !in onDiagram && it.role != PidRole.EGT }, st, st.dpf.isRegenerating, columns)
 
         SectionTitle("Engine")
         TileGrid(enabled.filter { it.category != PidCategory.DPF }, st, false, columns)
@@ -236,5 +241,5 @@ private fun TileGrid(pids: List<PidDefinition>, st: SessionState, regen: Boolean
     }
 }
 
-/** Values drawn on the DPF diagram, so they are not repeated as tiles. */
-private val ON_DIAGRAM = setOf("dpf_dp", "dpf_p_in", "dpf_p_out")
+/** Pressures drawn on the DPF diagram, so they are not repeated as tiles. */
+private val PRESSURES_ON_DIAGRAM = setOf("dpf_dp", "dpf_p_in", "dpf_p_out")

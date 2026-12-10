@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -33,7 +34,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** One temperature measuring point along the exhaust (x = 0..1 across the drawing). */
-data class ExhaustSensor(val label: String, val celsius: Double?, val x: Float)
+data class ExhaustSensor(val label: String, val celsius: Double?, val x: Float, val pidId: String = "")
 
 private val TEMP_STOPS = listOf(
     0.0 to Color(0xFF5DADE2),   // cold – blue
@@ -65,7 +66,7 @@ fun sootColor(pct: Double?): Color = when {
 private class Particle(val fx: Float, val fy: Float, val r: Float, val phase: Float)
 
 /**
- * Stylised exhaust after-treatment: inlet → DOC → DPF → tailpipe.
+ * Stylised exhaust after-treatment: inlet → SCR → DPF → tailpipe.
  * The DPF fills with soot particles according to [sootPct]; during a regeneration they glow
  * and flicker. Temperatures are drawn at their sensor positions, coloured by value.
  */
@@ -120,45 +121,86 @@ fun DpfDiagram(
             }
         }
 
-        // ---- DOC (catalyst)
+        // ---- SCR (catalyst)
         can(docL, docR, cy, docH, pipeH, steelLight)
         for (i in 1 until 8) {
             val y = cy - docH / 2 + docH * i / 8f
             drawLine(Color(0xFF8E9AA6).copy(alpha = 0.5f), Offset(docL + 6f, y), Offset(docR - 6f, y), strokeWidth = 1.5f)
         }
-        label(tm, "DOC", Offset((docL + docR) / 2, cy + docH / 2 + h * 0.06f), Palette.Muted, 11.sp, center = true)
+        label(tm, "SCR", Offset((docL + docR) / 2, cy + docH / 2 + h * 0.06f), Palette.Muted, 11.sp, center = true)
 
-        // ---- DPF body
+        // ---- DPF body: light ceramic substrate so the black soot stands out
         can(dpfL, dpfR, cy, dpfH, pipeH, steelLight)
         val innerL = dpfL + w * 0.012f; val innerR = dpfR - w * 0.012f
         val innerT = cy - dpfH / 2 + h * 0.035f; val innerB = cy + dpfH / 2 - h * 0.035f
-        val channels = 9
-        val chH = (innerB - innerT) / channels
-        // wall-flow channels with alternating plugs
-        for (i in 0..channels) {
-            val y = innerT + i * chH
-            drawLine(Color(0xFF9AA5B1).copy(alpha = 0.35f), Offset(innerL, y), Offset(innerR, y), strokeWidth = 1.2f)
+        val innerH = innerB - innerT
+        drawRect(CERAMIC, Offset(innerL, innerT), Size(innerR - innerL, innerH))
+
+        // Soot level: the filter "fills up" like a tank. 100 % = regeneration threshold (top line).
+        val pct = (sootPct ?: 0.0).coerceIn(0.0, 100.0)
+        val levelY = innerB - innerH * (pct / 100.0).toFloat()
+        if (pct > 0) {
+            val fill = if (regenerating) Brush.verticalGradient(
+                listOf(lerp(Color(0xFFFFC46B), Color(0xFFFF8C00), flicker), Color(0xFFE2401C), Color(0xFF7A1600)),
+                startY = levelY, endY = innerB,
+            ) else Brush.verticalGradient(listOf(Color(0xFF2B2B2B), Color(0xFF000000)), startY = levelY, endY = innerB)
+            drawRect(fill, Offset(innerL, levelY), Size(innerR - innerL, innerB - levelY))
+            // grain texture in the soot cake
+            val cakeH = innerB - levelY
+            particles.forEach { p ->
+                val gy = levelY + p.fy * cakeH
+                val gx = innerL + p.fx * (innerR - innerL)
+                val c = if (regenerating) Color(0xFFFFE0A0).copy(alpha = 0.35f + 0.5f * ((flicker + p.phase) % 1f))
+                    else Color(0xFF4A4A4A)
+                drawCircle(c, radius = h * 0.006f * p.r, center = Offset(gx, gy))
+            }
         }
-        for (i in 0 until channels) {
-            val y = innerT + i * chH
-            val plugW = w * 0.012f
-            val x = if (i % 2 == 0) innerR - plugW else innerL
-            drawRect(Color(0xFF6C7A89), Offset(x, y + 1f), Size(plugW, chH - 2f))
+        // loose particles drifting in above the level (more when the load is high)
+        val loose = (40 * pct / 100.0).toInt()
+        for (k in 0 until loose) {
+            val p = particles[k]
+            val gy = innerT + p.fy * (levelY - innerT)
+            val gx = innerL + ((p.fx + flow * 0.25f) % 1f) * (innerR - innerL)
+            drawCircle(Color(0xFF1A1A1A).copy(alpha = 0.7f), radius = h * 0.008f * p.r, center = Offset(gx, gy))
         }
 
-        // soot particles
-        val pct = (sootPct ?: 0.0).coerceIn(0.0, 100.0)
-        val count = (MAX_PARTICLES * pct / 100.0).toInt()
-        val baseR = chH * 0.16f
-        for (k in 0 until count) {
-            val p = particles[k]
-            val x = innerL + w * 0.015f + p.fx * (innerR - innerL - w * 0.03f)
-            val y = innerT + baseR + p.fy * (innerB - innerT - 2 * baseR)
-            val color = if (regenerating) {
-                val glow = ((flicker + p.phase) % 1f)
-                lerp(Color(0xFFFF4500), Color(0xFFFFD27F), glow).copy(alpha = 0.55f + 0.45f * glow)
-            } else Color(0xFF151515).copy(alpha = 0.85f)
-            drawCircle(color, radius = baseR * p.r, center = Offset(x, y))
+        // wall-flow channels with alternating plugs, drawn over the soot
+        val channels = 9
+        val chH = innerH / channels
+        for (i in 1 until channels) {
+            val y = innerT + i * chH
+            val lineC = if (y > levelY) Color.White.copy(alpha = 0.12f) else Color(0xFF7D7566).copy(alpha = 0.45f)
+            drawLine(lineC, Offset(innerL, y), Offset(innerR, y), strokeWidth = 1.2f)
+        }
+        val plugW = w * 0.012f
+        for (i in 0 until channels) {
+            val y = innerT + i * chH
+            val x = if (i % 2 == 0) innerR - plugW else innerL
+            drawRect(Color(0xFF8C8270), Offset(x, y + 1f), Size(plugW, chH - 2f))
+        }
+
+        // scale: 25 / 50 / 75 % ticks and the regeneration threshold at 100 %
+        for (t in listOf(25, 50, 75)) {
+            val y = innerB - innerH * t / 100f
+            val onSoot = y > levelY
+            val c = if (onSoot) Color.White.copy(alpha = 0.7f) else Color(0xFF4D463B)
+            drawLine(c, Offset(innerL + plugW, y), Offset(innerL + plugW + w * 0.018f, y), strokeWidth = 2f)
+            label(tm, "$t", Offset(innerL + plugW + w * 0.022f, y - h * 0.035f), c, 9.sp)
+        }
+        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))
+        drawLine(Palette.Error, Offset(innerL, innerT), Offset(innerR, innerT), strokeWidth = 3f, pathEffect = dash)
+        label(tm, "REGEN", Offset(innerR - plugW - w * 0.05f, innerT + h * 0.008f), Palette.Error, 9.sp, bold = true)
+
+        // level line + percentage pill on the right
+        if (sootPct != null) {
+            val lc = sootColor(sootPct)
+            drawLine(lc, Offset(innerL, levelY), Offset(innerR, levelY), strokeWidth = 3.5f)
+            val pill = tm.measure("${sootPct.toInt()} %", TextStyle(color = Color(0xFF111111), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold))
+            val pw = pill.size.width + 16f; val ph = pill.size.height + 4f
+            val py = (levelY - ph / 2).coerceIn(innerT, innerB - ph)
+            val px = innerR - plugW - pw - 4f
+            drawRoundRect(lc, Offset(px, py), Size(pw, ph), CornerRadius(ph / 2))
+            drawText(pill, topLeft = Offset(px + 8f, py + 2f))
         }
         if (regenerating) {
             drawRoundRect(
@@ -167,8 +209,16 @@ fun DpfDiagram(
             )
         }
 
-        // soot percentage + Δp under the DPF
-        val sootText = sootPct?.let { "Soot ${it.toInt()} %" } ?: "Soot —"
+        // plain-language status under the DPF
+        val sootText = when {
+            sootPct == null -> "Soot load —"
+            regenerating -> "Soot ${sootPct.toInt()} % · burning off"
+            sootPct >= 100 -> "Soot ${sootPct.toInt()} % · regen threshold reached"
+            sootPct >= 90 -> "Soot ${sootPct.toInt()} % · regen due"
+            sootPct >= 70 -> "Soot ${sootPct.toInt()} % · regen approaching"
+            sootPct >= 30 -> "Soot ${sootPct.toInt()} % · normal"
+            else -> "Soot ${sootPct.toInt()} % · clean"
+        }
         label(tm, sootText, Offset((dpfL + dpfR) / 2, cy + dpfH / 2 + h * 0.03f), sootColor(sootPct), 15.sp, center = true, bold = true)
         // Title above the DPF, with the differential pressure across it.
         val title = deltaPkPa?.let { "DPF  ·  Δp %.2f kPa".format(it) } ?: "DPF"
@@ -202,6 +252,7 @@ fun DpfDiagram(
 
 private const val MAX_PARTICLES = 260
 private val PRESSURE = Color(0xFF7FB3FF)
+private val CERAMIC = Color(0xFFE3DCCB)
 
 /** Small dial gauge hanging under the pipe, with the value next to it. */
 private fun DrawScope.gauge(tm: TextMeasurer, kPa: Double, x: Float, cy: Float, pipeH: Float, h: Float, alignRight: Boolean) {
