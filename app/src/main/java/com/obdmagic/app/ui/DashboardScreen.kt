@@ -80,7 +80,21 @@ fun DashboardScreen() {
         // Pinned header: always visible while the rest scrolls.
         Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
             RegenBanner(st.dpf)
-            load?.let { p -> SootLoad(p, st.values[p.id]?.value) }
+            fun v(id: String) = st.values[id]?.takeIf { !it.unsupported }?.value
+            val sensors = buildList {
+                v("egt1")?.let { add(ExhaustSensor("S1 · turbo", it, 0.06f)) }
+                (v("dpf_t_in") ?: v("egt2"))?.let { add(ExhaustSensor("DPF in", it, 0.325f)) }
+                (v("dpf_t_out") ?: v("egt3"))?.let { add(ExhaustSensor("DPF out", it, 0.855f)) }
+                v("egt4")?.let { add(ExhaustSensor("S4", it, 0.95f)) }
+            }
+            DpfDiagram(
+                sootPct = load?.let { v(it.id) },
+                sensors = sensors,
+                deltaPkPa = v("dpf_dp"),
+                regenerating = st.dpf.isRegenerating,
+                engineRunning = (v("rpm") ?: 0.0) > 300,
+                modifier = Modifier.padding(top = 10.dp),
+            )
         }
 
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -132,20 +146,6 @@ fun DashboardScreen() {
     }
 }
 
-@Composable
-private fun SootLoad(p: PidDefinition, v: Double?) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-        Text("Soot load", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f))
-        Text(if (v != null) "${v.toInt()} %" else "—", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    }
-    LinearProgressIndicator(
-        progress = { ((v ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
-        modifier = Modifier.fillMaxWidth().height(10.dp),
-        color = when { v == null -> Palette.Muted; v >= 90 -> Palette.Regen; v >= 70 -> Palette.Likely; else -> Palette.Ok },
-    )
-    Text(p.name, style = MaterialTheme.typography.labelSmall, color = Palette.Muted)
-}
 
 @Composable
 private fun ConnectionCard(st: SessionState, adapterName: String?, onConnect: () -> Unit, onDisconnect: () -> Unit) {
