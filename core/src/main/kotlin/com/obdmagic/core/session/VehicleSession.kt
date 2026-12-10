@@ -52,6 +52,8 @@ data class SessionState(
     val actionsDoneThisCycle: Boolean = false,
     val paused: Boolean = false,
     val lastError: String? = null,
+    /** Mode 01 PIDs the PCM reports as supported (null = not read yet). */
+    val supportedPids: Set<Int>? = null,
 )
 
 /**
@@ -335,6 +337,7 @@ class VehicleSession(
                     misses = 0
                     log("Ignition ON detected")
                     _state.update { it.copy(ignitionOn = true, ignitionOffSince = null) }
+                    if (_state.value.supportedPids == null) readSupportedPids()
                 } else {
                     _state.update { it.copy(voltage = e.readVoltage(), ignitionOffSince = it.ignitionOffSince ?: System.currentTimeMillis()) }
                     withTimeoutOrNull(2_000) { requests.receive() }?.invoke()
@@ -366,6 +369,23 @@ class VehicleSession(
             }
             withTimeoutOrNull(cfg.pollIntervalMs) { requests.receive() }?.invoke()
         }
+    }
+
+    /** Reads the mode 01 support bitmaps (0100, 0120, …) so unsupported PIDs are skipped. */
+    private suspend fun readSupportedPids() {
+        val u = uds ?: return
+        val supported = mutableSetOf<Int>()
+        var base = 0x00
+        while (base <= 0xC0) {
+            val r = u.request(Bus.HS_CAN, 0x7E0, 0x7E8, "01%02X".format(base), 1_500)
+            if (r !is UdsResult.Positive || r.data.size < 6) break
+            supported += PidDecoder.supportedFromBitmap(base, r.data.copyOfRange(2, 6))
+            if ((base + 0x20) !in supported) break
+            base += 0x20
+        }
+        if (supported.isEmpty()) return
+        log("PCM supports mode 01 PIDs: " + supported.sorted().joinToString(" ") { "%02X".format(it) })
+        _state.update { it.copy(supportedPids = supported) }
     }
 
     private suspend fun probeIgnition(): Boolean {
@@ -410,6 +430,11 @@ class VehicleSession(
             .entries.sortedBy { it.key.first.ordinal }
         for ((key, defs) in groups) {
             val (bus, tx, req) = key
+            val supported = _state.value.supportedPids
+            if (supported != null && tx == 0x7E0 && req.length == 4 && req.startsWith("01") && req.substring(2).toInt(16) !in supported) {
+                for (d in defs) values[d.id] = PidDecoder.unsupported(d, "Not supported by this vehicle (PCM support list)")
+                continue
+            }
             val r = u.request(bus, tx, defs.first().rxId, req, 1_500)
             if (r is UdsResult.Positive) anyOk = true
             for (d in defs) values[d.id] = PidDecoder.decode(d, r)
@@ -419,7 +444,10 @@ class VehicleSession(
         val roles = mutableMapOf<PidRole, Double>()
         for (d in enabled) {
             val v = values[d.id]?.value ?: continue
-            if (d.role != PidRole.NONE && d.role !in roles) roles[d.role] = v
+            if (d.role == PidRole.NONE) continue
+            // Several exhaust sensors share a role – the hottest one matters for regen detection.
+            val maxRoles = setOf(PidRole.EGT, PidRole.DPF_TEMP_IN, PidRole.DPF_TEMP_OUT)
+            if (d.role !in roles || (d.role in maxRoles && v > roles[d.role]!!)) roles[d.role] = v
         }
         val status = dpf.update(roles)
         val prev = _state.value.dpf

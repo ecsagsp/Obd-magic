@@ -73,7 +73,8 @@ fun PidsScreen() {
                         Text(p.name, fontWeight = FontWeight.SemiBold)
                         Text("${p.request} @ ${p.txId.hex3()} · ${p.bus.name.replace('_', '-')} · ${p.formula}",
                             style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = Palette.Muted)
-                        if (v?.error != null && p.enabled) Text(v.error!!, style = MaterialTheme.typography.bodySmall, color = Palette.Likely)
+                        if (v?.error != null && p.enabled) Text(v.error!!, style = MaterialTheme.typography.bodySmall,
+                            color = if (v.unsupported) Palette.Muted else Palette.Likely)
                     }
                     Text("${v?.display ?: "—"} ${p.unit}", modifier = Modifier.padding(horizontal = 8.dp))
                     Switch(p.enabled, { on -> app.config.update { c -> c.copy(pids = c.pids.map { if (it.id == p.id) it.copy(enabled = on) else it }) } })

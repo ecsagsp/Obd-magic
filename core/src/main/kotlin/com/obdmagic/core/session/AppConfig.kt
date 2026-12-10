@@ -7,6 +7,7 @@ import com.obdmagic.core.asbuilt.DefaultAsBuilt
 import com.obdmagic.core.elm.AdapterProfile
 import com.obdmagic.core.pid.DefaultPids
 import com.obdmagic.core.pid.PidDefinition
+import com.obdmagic.core.pid.PidRole
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -45,8 +46,32 @@ data class AppConfig(
 ) {
     fun toJson(): String = JSON.encodeToString(serializer(), this)
 
+    /**
+     * Brings a saved configuration up to date with new app versions: adds default PIDs that did
+     * not exist yet and refreshes support-bit formulas on built-in PIDs. User edits are kept.
+     */
+    fun migrated(): AppConfig {
+        val defaults = DefaultPids.all.associateBy { it.id }
+        val updated = pids.map { p ->
+            val d = defaults[p.id]
+            if (d != null && p.availableIf.isBlank() && d.availableIf.isNotBlank() && p.request == d.request)
+                p.copy(availableIf = d.availableIf, name = if (p.name == OLD_NAMES[p.id]) d.name else p.name,
+                    role = if (p.role == PidRole.NONE) d.role else p.role)
+            else p
+        }
+        val missing = DefaultPids.all.filter { d -> updated.none { it.id == d.id } }
+        // Insert new defaults next to their category neighbours by keeping default order.
+        val merged = (updated + missing).sortedBy { p -> DefaultPids.all.indexOfFirst { it.id == p.id }.let { if (it < 0) Int.MAX_VALUE else it } }
+        return copy(pids = merged)
+    }
+
     companion object {
         val JSON = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
-        fun fromJson(text: String): AppConfig = JSON.decodeFromString(serializer(), text)
+        fun fromJson(text: String): AppConfig = JSON.decodeFromString(serializer(), text).migrated()
+
+        private val OLD_NAMES = mapOf(
+            "egt1" to "Exhaust gas temp. B1 S1",
+            "egt2" to "Exhaust gas temp. B1 S2",
+        )
     }
 }

@@ -41,6 +41,11 @@ data class PidDefinition(
     val decimals: Int = 1,
     val enabled: Boolean = true,
     val note: String = "",
+    /**
+     * Optional formula on the same payload; if it evaluates to 0 the ECU says this value is not
+     * fitted (e.g. "bit(A,1)" = support bit for sensor 2 in SAE PIDs 78/7A/7C).
+     */
+    val availableIf: String = "",
 )
 
 data class PidValue(
@@ -49,4 +54,6 @@ data class PidValue(
     val display: String,
     val error: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
+    /** The vehicle does not provide this value (PID not supported or sensor not fitted). */
+    val unsupported: Boolean = false,
 )

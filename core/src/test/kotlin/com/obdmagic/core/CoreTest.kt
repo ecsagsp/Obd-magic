@@ -192,3 +192,36 @@ class MsCanDetectTest {
         assertTrue(log.joinToString("\n"), log.any { it.contains("BCM 726") && it.startsWith("✔") })
     }
 }
+
+class SupportTest {
+    private fun pid(id: String) = DefaultPids.all.first { it.id == id }
+
+    @Test fun supportBitsAndNrc() {
+        // 41 78 | A=03 (sensors 1+2 fitted) | S1=0x0A0A (217 °C) S2=0x09A0 (206 °C) S3/S4 = 0
+        val resp = UdsResult.Positive(Hex.parse("41 78 03 0A 0A 09 A0 00 00 00 00"))
+        assertEquals(217.0, PidDecoder.decode(pid("egt1"), resp).value!!, 0.01)
+        assertEquals(206.4, PidDecoder.decode(pid("egt2"), resp).value!!, 0.01)
+        assertTrue(PidDecoder.decode(pid("egt3"), resp).unsupported)
+        // 7A with only outlet pressure reported -> differential pressure hidden instead of showing 0.00
+        val dp = UdsResult.Positive(Hex.parse("41 7A 04 00 00 00 00 27 10"))
+        assertTrue(PidDecoder.decode(pid("dpf_dp"), dp).unsupported)
+        assertEquals(100.0, PidDecoder.decode(pid("dpf_p_out"), dp).value!!, 0.01)
+        // NRC 0x31 -> unsupported, not an error
+        assertTrue(PidDecoder.decode(pid("dpf_t_in"), UdsResult.Negative(0x01, 0x31)).unsupported)
+    }
+
+    @Test fun supportedBitmap() {
+        // 41 00 BE 3F A8 13 -> PIDs 01,03,04,05,06,07,0B,0C,0D,0E,0F,10,11,13,15,1C,1F,20
+        val s = PidDecoder.supportedFromBitmap(0x00, Hex.parse("BE 3F A8 13"))
+        assertTrue(0x0C in s && 0x0D in s && 0x20 in s)
+        assertFalse(0x02 in s)
+    }
+
+    @Test fun migrationAddsNewPids() {
+        val old = AppConfig(pids = DefaultPids.all.filter { it.id !in setOf("egt3", "egt4", "pm_sensor") }
+            .map { it.copy(availableIf = "") })
+        val m = AppConfig.fromJson(old.toJson())
+        assertTrue(m.pids.any { it.id == "egt3" })
+        assertEquals("bit(A,1)", m.pids.first { it.id == "egt2" }.availableIf)
+    }
+}

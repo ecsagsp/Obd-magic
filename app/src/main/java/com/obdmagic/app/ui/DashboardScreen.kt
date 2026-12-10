@@ -72,7 +72,8 @@ fun DashboardScreen() {
         maxWidth >= 560.dp -> 3
         else -> 2
     }
-    val enabled = cfg.pids.filter { it.enabled }
+    // Hide values the truck does not provide (unsupported PID / sensor not fitted).
+    val enabled = cfg.pids.filter { it.enabled && st.values[it.id]?.unsupported != true }
     val load = enabled.firstOrNull { it.role == PidRole.REGEN_TRIGGER_PCT || it.role == PidRole.SOOT_LOAD_PCT }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
