@@ -91,6 +91,8 @@ fun DashboardScreen() {
                 sootPct = load?.let { v(it.id) },
                 sensors = sensors,
                 deltaPkPa = v("dpf_dp"),
+                inletPkPa = v("dpf_p_in"),
+                outletPkPa = v("dpf_p_out"),
                 regenerating = st.dpf.isRegenerating,
                 engineRunning = (v("rpm") ?: 0.0) > 300,
                 modifier = Modifier.padding(top = 10.dp),
@@ -104,7 +106,7 @@ fun DashboardScreen() {
 
 
         SectionTitle("Diesel particulate filter")
-        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE }, st, st.dpf.isRegenerating, columns)
+        TileGrid(enabled.filter { it.category == PidCategory.DPF && it != load && it.role != PidRole.REGEN_ACTIVE && it.id !in ON_DIAGRAM }, st, st.dpf.isRegenerating, columns)
 
         SectionTitle("Engine")
         TileGrid(enabled.filter { it.category != PidCategory.DPF }, st, false, columns)
@@ -233,3 +235,6 @@ private fun TileGrid(pids: List<PidDefinition>, st: SessionState, regen: Boolean
         }
     }
 }
+
+/** Values drawn on the DPF diagram, so they are not repeated as tiles. */
+private val ON_DIAGRAM = setOf("dpf_dp", "dpf_p_in", "dpf_p_out")

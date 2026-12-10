@@ -74,6 +74,8 @@ fun DpfDiagram(
     sootPct: Double?,
     sensors: List<ExhaustSensor>,
     deltaPkPa: Double?,
+    inletPkPa: Double?,
+    outletPkPa: Double?,
     regenerating: Boolean,
     engineRunning: Boolean,
     modifier: Modifier = Modifier,
@@ -89,7 +91,7 @@ fun DpfDiagram(
     val flow by anim.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "flow")
     val flicker by anim.animateFloat(0f, 1f, infiniteRepeatable(tween(600, easing = LinearEasing), RepeatMode.Reverse), label = "flicker")
 
-    Canvas(modifier.fillMaxWidth().aspectRatio(2.4f)) {
+    Canvas(modifier.fillMaxWidth().aspectRatio(2.2f)) {
         val w = size.width
         val h = size.height
         val cy = h * 0.52f
@@ -168,10 +170,14 @@ fun DpfDiagram(
         // soot percentage + Δp under the DPF
         val sootText = sootPct?.let { "Soot ${it.toInt()} %" } ?: "Soot —"
         label(tm, sootText, Offset((dpfL + dpfR) / 2, cy + dpfH / 2 + h * 0.03f), sootColor(sootPct), 15.sp, center = true, bold = true)
-        deltaPkPa?.let {
-            label(tm, "Δp %.2f kPa".format(it), Offset((dpfL + dpfR) / 2, cy + dpfH / 2 + h * 0.14f), Palette.Muted, 11.sp, center = true)
-        }
-        label(tm, "DPF", Offset((dpfL + dpfR) / 2, cy - dpfH / 2 - h * 0.11f), Palette.Muted, 11.sp, center = true)
+        // Title above the DPF, with the differential pressure across it.
+        val title = deltaPkPa?.let { "DPF  ·  Δp %.2f kPa".format(it) } ?: "DPF"
+        label(tm, title, Offset((dpfL + dpfR) / 2, cy - dpfH / 2 - h * 0.12f),
+            if (deltaPkPa != null) PRESSURE else Palette.Muted, if (deltaPkPa != null) 13.sp else 11.sp, center = true, bold = deltaPkPa != null)
+
+        // Pressure gauges below the pipe at the DPF inlet and outlet.
+        inletPkPa?.let { gauge(tm, it, x = w * 0.325f, cy = cy, pipeH = pipeH, h = h, alignRight = true) }
+        outletPkPa?.let { gauge(tm, it, x = w * 0.855f, cy = cy, pipeH = pipeH, h = h, alignRight = false) }
 
         // flow arrow at the tailpipe
         val ax = w * 0.975f
@@ -195,6 +201,26 @@ fun DpfDiagram(
 }
 
 private const val MAX_PARTICLES = 260
+private val PRESSURE = Color(0xFF7FB3FF)
+
+/** Small dial gauge hanging under the pipe, with the value next to it. */
+private fun DrawScope.gauge(tm: TextMeasurer, kPa: Double, x: Float, cy: Float, pipeH: Float, h: Float, alignRight: Boolean) {
+    val top = cy + pipeH / 2
+    val r = h * 0.055f
+    val c = Offset(x, top + h * 0.1f + r)
+    drawLine(PRESSURE.copy(alpha = 0.7f), Offset(x, top), Offset(x, c.y - r), strokeWidth = 2f)
+    drawCircle(Color(0xFF1B2631), r, c)
+    drawCircle(PRESSURE, r, c, style = Stroke(width = 2.5f))
+    // needle: 0 kPa at 225°, full scale (150 kPa) at -45°
+    val frac = (kPa / 150.0).coerceIn(0.0, 1.0)
+    val ang = Math.toRadians(225.0 - 270.0 * frac)
+    drawLine(PRESSURE, c, Offset(c.x + (r * 0.8f * kotlin.math.cos(ang)).toFloat(), c.y - (r * 0.8f * kotlin.math.sin(ang)).toFloat()),
+        strokeWidth = 2.5f)
+    drawCircle(PRESSURE, r * 0.15f, c)
+    val layout = tm.measure("%.1f kPa".format(kPa), TextStyle(color = PRESSURE, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+    val tx = if (alignRight) x - r - 6f - layout.size.width else x + r + 6f
+    drawText(layout, topLeft = Offset(tx.coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f)), c.y - layout.size.height / 2f))
+}
 
 private fun DrawScope.can(l: Float, r: Float, cy: Float, bodyH: Float, pipeH: Float, color: Color) {
     val cone = (r - l) * 0.12f
