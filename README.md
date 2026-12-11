@@ -175,6 +175,35 @@ for the Ranger**. Two candidates reported for other Ford diesels are included bu
 Use *Console → DID scan* on `7E0` (e.g. range `0400–04FF`, `F400–F4FF`) to find yours, then add
 them in the PIDs tab with your own formula. Scans are read-only.
 
+## Fully automatic operation (Tbox / head unit)
+
+Settings → *Start when this device boots* + *Background operation & regen pop-up*:
+
+* The service starts on boot, on fast-boot, after an app update and when the app is opened. It
+  then keeps reconnecting to the adapter every 5 s until it succeeds, with no user interaction.
+* Grant **Display over other apps**, **Not battery-optimised**, **Notifications** and
+  **Full-screen alerts** (status ✔/✖ with *Allow* buttons).
+* When a regeneration starts, the app comes to the front on the Dashboard and a floating orange
+  **"🔥 DPF REGEN m:ss"** badge stays on top of every other app until it ends. Tap the badge to
+  open the app.
+
+## Home Assistant
+
+Settings → *Home Assistant*: URL (e.g. your Nabu Casa / external URL, reachable over the Tbox's
+internet), a **long-lived access token** (stored only on the device, never exported), entity
+prefix and interval. Data is pushed through HA's REST API (`POST /api/states/...`), with no
+integration needed:
+
+* `binary_sensor.<prefix>_dpf_regeneration` (on/off, `since`, `source`)
+* `sensor.<prefix>_dpf_state`, `sensor.<prefix>_dpf_last_regeneration` (timestamp, duration)
+* `sensor.<prefix>_<pid id>` for every supported value, e.g. `_regen_trigger` (soot %), `_egt2`,
+  `_rpm`, `_speed`, with proper units and device classes
+* `sensor.<prefix>_obd_connection`, `binary_sensor.<prefix>_ignition`, `sensor.<prefix>_adapter_voltage`
+
+Only changed values are sent each interval to save mobile data. Everything is re-sent every 5 min,
+and regen start/stop is sent immediately. These REST entities show "unavailable" after an HA
+restart until the next push.
+
 ## Project layout
 
 ```
