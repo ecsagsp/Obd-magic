@@ -408,7 +408,7 @@ private fun HomeAssistantSection() {
 
     fun save() {
         com.obdmagic.app.ha.HaSecrets.setToken(ctx, token)
-        store.update { it.copy(haUrl = url.trim(), haPrefix = prefix.trim().ifEmpty { "ranger" }, vehicleName = name.trim().ifEmpty { "Ranger" }) }
+        store.update { it.copy(haUrl = url.trim(), haPrefix = prefix.trim().ifEmpty { "ranger_obd" }, vehicleName = name.trim().ifEmpty { "Ranger" }) }
     }
 
     SectionTitle("Home Assistant")

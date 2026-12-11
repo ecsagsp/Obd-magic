@@ -25,7 +25,7 @@ data class HaEntityState(val entityId: String, val state: String, val attributes
 /** Builds the Home Assistant entities from the current session state. */
 object HaStates {
     fun sanitize(prefix: String): String =
-        prefix.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifEmpty { "ranger" }
+        prefix.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifEmpty { "ranger_obd" }
 
     private fun deviceClass(unit: String): String? = when (unit) {
         "°C" -> "temperature"

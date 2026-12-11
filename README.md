@@ -191,7 +191,8 @@ Settings → *Start when this device boots* + *Background operation & regen pop-
 
 Settings → *Home Assistant*: URL (e.g. your Nabu Casa / external URL, reachable over the Tbox's
 internet), a **long-lived access token** (stored only on the device, never exported), entity
-prefix and interval. Data is pushed through HA's REST API (`POST /api/states/...`), with no
+prefix (default `ranger_obd`, so it doesn't mix with the HA companion app's `ranger_*` entities
+if the Tbox also runs it) and interval. Data is pushed through HA's REST API (`POST /api/states/...`), with no
 integration needed:
 
 * `binary_sensor.<prefix>_dpf_regeneration` (on/off, `since`, `source`)

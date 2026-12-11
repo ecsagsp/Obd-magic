@@ -33,7 +33,7 @@ data class AppConfig(
     /** Home Assistant REST push. The access token is stored separately (not in this JSON). */
     val haEnabled: Boolean = false,
     val haUrl: String = "",
-    val haPrefix: String = "ranger",
+    val haPrefix: String = "ranger_obd",
     val vehicleName: String = "Ranger",
     val haIntervalSec: Int = 10,
 
