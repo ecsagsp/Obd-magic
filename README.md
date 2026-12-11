@@ -201,8 +201,8 @@ integration needed:
 * `sensor.<prefix>_obd_connection`, `binary_sensor.<prefix>_ignition`, `sensor.<prefix>_adapter_voltage`
 
 Only changed values are sent each interval to save mobile data. Everything is re-sent every 5 min,
-and regen start/stop is sent immediately. These REST entities show "unavailable" after an HA
-restart until the next push.
+and regen start/stop is sent immediately. REST-created entities disappear on an HA restart and
+come back with the next full push (at most 5 min).
 
 ## Project layout
 
