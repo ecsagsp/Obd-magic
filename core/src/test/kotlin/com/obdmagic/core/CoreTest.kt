@@ -225,3 +225,44 @@ class SupportTest {
         assertEquals("bit(A,1)", m.pids.first { it.id == "egt2" }.availableIf)
     }
 }
+
+class HomeAssistantTest {
+    @Test fun buildsEntitiesAndPostsThem() {
+        val cfg = AppConfig(haPrefix = "My Ranger!")
+        val st = com.obdmagic.core.session.SessionState(
+            ignitionOn = true,
+            values = mapOf(
+                "egt2" to com.obdmagic.core.pid.PidValue("egt2", 612.4, "612"),
+                "dpf_t_in" to com.obdmagic.core.pid.PidValue("dpf_t_in", null, "n/a", unsupported = true),
+                "regen_trigger" to com.obdmagic.core.pid.PidValue("regen_trigger", 42.0, "42"),
+            ),
+            dpf = com.obdmagic.core.dpf.DpfStatus(com.obdmagic.core.dpf.RegenState.ACTIVE, "ECU regeneration flag", 1_000L),
+        )
+        val e = com.obdmagic.core.ha.HaStates.build(cfg, st, "Ranger").associateBy { it.entityId }
+        assertEquals("on", e["binary_sensor.my_ranger_dpf_regeneration"]!!.state)
+        assertEquals("612", e["sensor.my_ranger_egt2"]!!.state)
+        assertTrue(e["sensor.my_ranger_egt2"]!!.body().contains("\"device_class\":\"temperature\""))
+        assertNull(e["sensor.my_ranger_dpf_t_in"])
+
+        // round-trip against a local fake Home Assistant
+        val received = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/") { ex ->
+            val ok = ex.requestHeaders.getFirst("Authorization") == "Bearer secret"
+            received += ex.requestURI.path + " " + ex.requestBody.readBytes().decodeToString()
+            val body = if (ex.requestURI.path == "/api/") "{\"message\": \"API running.\"}" else "{}"
+            ex.sendResponseHeaders(if (ok) 200 else 401, body.length.toLong())
+            ex.responseBody.use { it.write(body.toByteArray()) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/"
+            val client = com.obdmagic.core.ha.HomeAssistantClient(url, "secret")
+            assertEquals("API running.", client.ping())
+            client.post(e["binary_sensor.my_ranger_dpf_regeneration"]!!)
+            assertTrue(received.any { it.startsWith("/api/states/binary_sensor.my_ranger_dpf_regeneration {\"state\":\"on\"") })
+            val bad = com.obdmagic.core.ha.HomeAssistantClient(url, "wrong")
+            assertTrue(runCatching { bad.ping() }.exceptionOrNull()!!.message!!.contains("401"))
+        } finally { server.stop(0) }
+    }
+}

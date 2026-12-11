@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -183,6 +184,9 @@ fun SettingsScreen() {
             store.update { it.copy(regenTempThresholdC = v.toDouble()) }
         }
         SwitchRow("Notify when regeneration starts / ends", cfg.notifyOnRegen) { v -> store.update { it.copy(notifyOnRegen = v) } }
+
+        BackgroundSection(cfg.startOnBoot)
+        HomeAssistantSection()
 
         SectionTitle("Backup")
         Row(horizontalArrangement = Spaced) {
@@ -333,4 +337,103 @@ private fun MsCanDetectDialog(onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text("Close") } },
     )
+}
+
+@Composable
+private fun PermissionRow(label: String, granted: Boolean, onFix: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text((if (granted) "✔ " else "✖ ") + label, color = if (granted) Palette.Ok else Palette.Likely, modifier = Modifier.weight(1f))
+        if (!granted) TextButton(onClick = onFix) { Text("Allow") }
+    }
+}
+
+@Composable
+private fun BackgroundSection(startOnBoot: Boolean) {
+    val ctx = LocalContext.current
+    val store = ObdApp.instance.config
+    val cfg by store.flow.collectAsStateWithLifecycle()
+    var resumed by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { resumed++; onPauseOrDispose { } }
+    val pkg = android.net.Uri.parse("package:${ctx.packageName}")
+    // re-evaluated whenever the screen is resumed (after returning from system settings)
+    val overlayOk = remember(resumed) { android.provider.Settings.canDrawOverlays(ctx) }
+    val batteryOk = remember(resumed) {
+        ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+    val fsiOk = remember(resumed) {
+        ctx.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
+    }
+    val notifOk = remember(resumed) {
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+    fun open(action: String, withPackage: Boolean = true) = try {
+        ctx.startActivity(android.content.Intent(action).apply { if (withPackage) data = pkg }
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    SectionTitle("Background operation & regen pop-up")
+    if (!startOnBoot) Text("Tip: turn on \"Start when this device boots\" above for fully automatic operation on the Tbox.",
+        color = Palette.Likely, style = MaterialTheme.typography.bodySmall)
+    SwitchRow("Bring app to the front when a regeneration starts", cfg.popupOnRegen) { v -> store.update { it.copy(popupOnRegen = v) } }
+    SwitchRow("Floating \"DPF REGEN\" badge over other apps", cfg.overlayBadge) { v -> store.update { it.copy(overlayBadge = v) } }
+    PermissionRow("Display over other apps (pop-up + badge)", overlayOk) {
+        open(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+    }
+    PermissionRow("Not battery-optimised (keeps running in background)", batteryOk) {
+        @SuppressLint("BatteryLife")
+        val a = android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+        open(a)
+    }
+    PermissionRow("Notifications", notifOk) { open(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, withPackage = false) }
+    PermissionRow("Full-screen alerts", fsiOk) { open(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }
+    Text("Some Android head units also have their own \"autostart\" list – allow OBD Magic there if it doesn't start after a reboot.",
+        style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+}
+
+@Composable
+private fun HomeAssistantSection() {
+    val ctx = LocalContext.current
+    val store = ObdApp.instance.config
+    val cfg by store.flow.collectAsStateWithLifecycle()
+    val status by com.obdmagic.app.ha.HaPublisher.status.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var url by remember { mutableStateOf(cfg.haUrl) }
+    var token by remember { mutableStateOf(com.obdmagic.app.ha.HaSecrets.token(ctx)) }
+    var prefix by remember { mutableStateOf(cfg.haPrefix) }
+    var name by remember { mutableStateOf(cfg.vehicleName) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    fun save() {
+        com.obdmagic.app.ha.HaSecrets.setToken(ctx, token)
+        store.update { it.copy(haUrl = url.trim(), haPrefix = prefix.trim().ifEmpty { "ranger" }, vehicleName = name.trim().ifEmpty { "Ranger" }) }
+    }
+
+    SectionTitle("Home Assistant")
+    SwitchRow("Send live data to Home Assistant", cfg.haEnabled) { v -> save(); store.update { it.copy(haEnabled = v) } }
+    OutlinedTextField(url, { url = it }, label = { Text("Home Assistant URL") }, singleLine = true,
+        placeholder = { Text("https://xxxx.ui.nabu.casa") },
+        supportingText = { Text("Must be reachable from the Tbox's internet connection (Nabu Casa or your external URL).") },
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(token, { token = it }, label = { Text("Long-lived access token") }, singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        supportingText = { Text("HA → your profile → Security → Long-lived access tokens. Stored only on this device, not in exports.") },
+        modifier = Modifier.fillMaxWidth())
+    Row(horizontalArrangement = Spaced) {
+        OutlinedTextField(prefix, { prefix = it }, label = { Text("Entity prefix") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(name, { name = it }, label = { Text("Vehicle name") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    NumberField("Update interval (seconds)", cfg.haIntervalSec.toLong()) { v -> store.update { it.copy(haIntervalSec = v.toInt().coerceIn(2, 3600)) } }
+    Row(horizontalArrangement = Spaced, verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { save(); testResult = "Testing…"; scope.launch { testResult = com.obdmagic.app.ha.HaPublisher.test(ctx) } }) {
+            Text("Save & test")
+        }
+    }
+    testResult?.let { Text(it, color = if (it.startsWith("Connected")) Palette.Ok else Palette.Likely) }
+    Text("Status: $status", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+    Text("Entities: binary_sensor.${com.obdmagic.core.ha.HaStates.sanitize(prefix)}_dpf_regeneration, " +
+        "sensor.${com.obdmagic.core.ha.HaStates.sanitize(prefix)}_regen_trigger (soot %), _egt1…, _obd_connection, _ignition …",
+        style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
 }

@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import com.obdmagic.app.ObdApp
+import com.obdmagic.app.ha.HaPublisher
 import com.obdmagic.core.dpf.RegenState
 import com.obdmagic.core.pid.PidRole
 import com.obdmagic.core.session.ConnectionStatus
@@ -53,6 +54,7 @@ class ObdService : Service() {
         if (collector == null) collector = scope.launch {
             app.session.state.collect { st -> onState(st) }
         }
+        HaPublisher.start(app.appScope, applicationContext)
         return START_STICKY
     }
 
@@ -77,6 +79,12 @@ class ObdService : Service() {
         nm.notify(Notifications.ID_STATUS, Notifications.status(this, title, listOfNotNull(dpfText, load).joinToString(" · ")))
 
         val regen = st.dpf.isRegenerating
+        if (regen != lastRegen) {
+            if (regen) {
+                if (cfg.popupOnRegen) RegenPopup.bringToFront(this)
+                if (cfg.overlayBadge) RegenPopup.showBadge(this, st.dpf.activeSince ?: System.currentTimeMillis())
+            } else RegenPopup.hideBadge(this)
+        }
         if (cfg.notifyOnRegen && regen != lastRegen) {
             if (regen) Notifications.regen(this, true, "Keep driving at a steady speed and don't switch off the engine.")
             else {
@@ -97,6 +105,8 @@ class ObdService : Service() {
     private fun shutdown() {
         val app = application as ObdApp
         runBlocking { app.session.stop() }
+        HaPublisher.stop()
+        RegenPopup.hideBadge(this)
         collector?.cancel(); collector = null
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)

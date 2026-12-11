@@ -27,7 +27,7 @@ object Notifications {
     }
 
     private fun openApp(ctx: Context) = PendingIntent.getActivity(
-        ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        ctx, 0, MainActivity.dashboardIntent(ctx),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -57,6 +57,10 @@ object Notifications {
             .setOngoing(active)
             .setAutoCancel(!active)
             .setContentIntent(openApp(ctx))
+            .apply {
+                // Opens the app full screen where the system allows it (screen off / locked).
+                if (active && nm.canUseFullScreenIntent()) setFullScreenIntent(openApp(ctx), true)
+            }
             .build()
         nm.notify(ID_REGEN, n)
     }

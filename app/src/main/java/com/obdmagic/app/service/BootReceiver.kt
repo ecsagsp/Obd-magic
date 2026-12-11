@@ -15,6 +15,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val cfg = ObdApp.instance.config.current
         Log.i("BootReceiver", "${intent.action} startOnBoot=${cfg.startOnBoot}")
+        // Also restart after the app was updated, so a new APK does not need a reboot.
         if (!cfg.startOnBoot || cfg.adapterAddress == null) return
         try {
             // auto = false: keep running (no idle stop) – the box itself powers down with the truck.

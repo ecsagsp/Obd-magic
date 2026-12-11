@@ -25,6 +25,18 @@ data class AppConfig(
     val autoStartEnabled: Boolean = false,
     /** Start when this device boots – for head units / CarPlay boxes that power up with the ignition. */
     val startOnBoot: Boolean = false,
+    /** Bring the app to the front when a DPF regeneration starts. */
+    val popupOnRegen: Boolean = true,
+    /** Floating "DPF REGEN" badge drawn over other apps (needs "display over other apps"). */
+    val overlayBadge: Boolean = true,
+
+    /** Home Assistant REST push. The access token is stored separately (not in this JSON). */
+    val haEnabled: Boolean = false,
+    val haUrl: String = "",
+    val haPrefix: String = "ranger",
+    val vehicleName: String = "Ranger",
+    val haIntervalSec: Int = 10,
+
     /** Extra UI zoom for car screens viewed from further away (1.0 = Android default). */
     val uiScale: Float = 1.0f,
     val triggerAddress: String? = null,
